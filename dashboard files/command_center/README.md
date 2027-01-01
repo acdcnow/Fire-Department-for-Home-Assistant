@@ -4,9 +4,9 @@ A commercial-grade, single-page operations console for **Fire Department Austria
 
 ---
 
-## View Modes (Top-of-Page Badge Switcher)
+## View Modes (Single Cycling Top Badge)
 
-The top `badges:` bar combines a 3-mode selector (`Standard` · `Mid` · `Expert`) with five live telemetry badges (operational status, deployed brigades, nearest incident distance, WASTL max alert stage, and sync health).
+The top `badges:` bar features a **single cycling view-mode badge** (`Standard → Mid → Expert → Standard` on each tap, or hold to open the dropdown picker) alongside five live telemetry badges (operational status, deployed brigades, nearest incident distance, WASTL max alert stage, and sync health).
 
 | Mode | Audience | What is shown |
 | :--- | :--- | :--- |

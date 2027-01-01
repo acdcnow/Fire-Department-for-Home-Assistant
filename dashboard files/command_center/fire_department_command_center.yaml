@@ -27,41 +27,20 @@ views:
   dense_section_placement: true
   badges:
   - type: custom:mushroom-template-badge
+    entity: input_select.fire_department_view_mode
     label: Ansicht
-    content: Standard
-    icon: mdi:view-dashboard-outline
-    color: '{% set m = states(''input_select.fire_department_view_mode'') %}{{ ''#2563eb'' if m not in [''Mid'', ''Expert''] else ''#64748b'' }}'
+    content: '{% set m = states(''input_select.fire_department_view_mode'') %}{{ m if m in [''Standard'', ''Mid'', ''Expert''] else ''Standard'' }}'
+    icon: '{% set m = states(''input_select.fire_department_view_mode'') %}{{ ''mdi:radar'' if m == ''Expert'' else (''mdi:chart-box-outline'' if m == ''Mid'' else ''mdi:view-dashboard-outline'') }}'
+    color: '{% set m = states(''input_select.fire_department_view_mode'') %}{{ ''#dc2626'' if m == ''Expert'' else (''#d97706'' if m == ''Mid'' else ''#2563eb'') }}'
     tap_action:
       action: perform-action
-      perform_action: input_select.select_option
+      perform_action: input_select.select_next
       target:
         entity_id: input_select.fire_department_view_mode
       data:
-        option: Standard
-  - type: custom:mushroom-template-badge
-    label: Ansicht
-    content: Mid
-    icon: mdi:chart-box-outline
-    color: '{{ ''#d97706'' if is_state(''input_select.fire_department_view_mode'', ''Mid'') else ''#64748b'' }}'
-    tap_action:
-      action: perform-action
-      perform_action: input_select.select_option
-      target:
-        entity_id: input_select.fire_department_view_mode
-      data:
-        option: Mid
-  - type: custom:mushroom-template-badge
-    label: Ansicht
-    content: Expert
-    icon: mdi:radar
-    color: '{{ ''#dc2626'' if is_state(''input_select.fire_department_view_mode'', ''Expert'') else ''#64748b'' }}'
-    tap_action:
-      action: perform-action
-      perform_action: input_select.select_option
-      target:
-        entity_id: input_select.fire_department_view_mode
-      data:
-        option: Expert
+        cycle: true
+    hold_action:
+      action: more-info
   - type: custom:mushroom-template-badge
     label: Lage
     content: '{% set active = states.sensor | selectattr(''attributes.source_kind'', ''defined'') | selectattr(''attributes.source_kind'', ''eq'', ''active_operations'') | rejectattr(''state'', ''in'', [''unknown'', ''unavailable'']) | map(attribute=''state'') | map(''int'') | sum %}{{ ''LIVE · '' ~ active ~ '' aktiv'' if active > 0 else ''RUHIG · 0 aktiv'' }}'
