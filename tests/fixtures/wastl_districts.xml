@@ -1,0 +1,46 @@
+<root>
+<aBAZID id="1023">
+<nBAZID><![CDATA[1023]]></nBAZID>
+<cBezirk><![CDATA[]]></cBezirk>
+<cFriendlyName><![CDATA[LWZ]]></cFriendlyName>
+<CountFeuerwehr><![CDATA[0]]></CountFeuerwehr>
+<CountEinsatz><![CDATA[0]]></CountEinsatz>
+<nBAZStatus><![CDATA[ledgreen.gif]]></nBAZStatus>
+<cBAZStatus><![CDATA[LWZ Einsätze: 0 Feuerwehren: 0]]></cBAZStatus>
+<nLayer><![CDATA[ ]]></nLayer>
+<nStufe><![CDATA[ 0 ]]></nStufe>
+</aBAZID>
+<aBAZID id="1000">
+<nBAZID><![CDATA[1000]]></nBAZID>
+<cBezirk><![CDATA[10]]></cBezirk>
+<cFriendlyName><![CDATA[BAZ Krems/Donau]]></cFriendlyName>
+<CountFeuerwehr><![CDATA[2]]></CountFeuerwehr>
+<CountEinsatz><![CDATA[1]]></CountEinsatz>
+<nBAZStatus><![CDATA[ledgreen.gif]]></nBAZStatus>
+<cBAZStatus><![CDATA[BAZ Krems/Donau Einsätze: 1 Feuerwehren: 2]]></cBAZStatus>
+<nLayer><![CDATA[BAZ_Krems_Grün.gif]]></nLayer>
+<nStufe><![CDATA[ 1 ]]></nStufe>
+</aBAZID>
+<aBAZID id="1019">
+<nBAZID><![CDATA[1019]]></nBAZID>
+<cBezirk><![CDATA[21]]></cBezirk>
+<cFriendlyName><![CDATA[BAZ Wr. Neustadt]]></cFriendlyName>
+<CountFeuerwehr><![CDATA[4]]></CountFeuerwehr>
+<CountEinsatz><![CDATA[2]]></CountEinsatz>
+<nBAZStatus><![CDATA[ledgreen.gif]]></nBAZStatus>
+<cBAZStatus><![CDATA[BAZ Wr. Neustadt Einsätze: 2 Feuerwehren: 4]]></cBAZStatus>
+<nLayer><![CDATA[BAZ_WN_Gelb.gif]]></nLayer>
+<nStufe><![CDATA[ 2 ]]></nStufe>
+</aBAZID>
+<aBAZID id="1002">
+<nBAZID><![CDATA[1002]]></nBAZID>
+<cBezirk><![CDATA[14]]></cBezirk>
+<cFriendlyName><![CDATA[BAZ Mödling]]></cFriendlyName>
+<CountFeuerwehr><![CDATA[0]]></CountFeuerwehr>
+<CountEinsatz><![CDATA[0]]></CountEinsatz>
+<nBAZStatus><![CDATA[ledred.gif]]></nBAZStatus>
+<cBAZStatus><![CDATA[BAZ Mödling Offline]]></cBAZStatus>
+<nLayer><![CDATA[ ]]></nLayer>
+<nStufe><![CDATA[ 0 ]]></nStufe>
+</aBAZID>
+</root>

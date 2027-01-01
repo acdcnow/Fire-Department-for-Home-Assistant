@@ -49,7 +49,8 @@
         "data": {
           "active_operations": "Running missions",
           "deployed_fire_brigade": "Deployed fire brigades",
-          "completed_missions": "Finished missions"
+          "completed_missions": "Finished missions",
+          "district_status": "District alert status"
         }
       },
       "add_page": {
@@ -118,9 +119,12 @@
         "noe_active": "Lower Austria \u2013 running missions (WASTL)",
         "noe_units": "Lower Austria \u2013 deployed brigades (WASTL)",
         "noe_history": "Lower Austria \u2013 mission history (WASTL)",
-        "ooe_active": "Upper Austria \u2013 running missions (LFV \u00d6)",
-        "ooe_units": "Upper Austria \u2013 deployed brigades (LFV \u00d6)",
-        "ooe_history": "Upper Austria \u2013 last 24 hours (LFV \u00d6)",
+        "noe_districts": "Lower Austria \u2013 district alert stages (WASTL XML)",
+        "ooe_active": "Upper Austria \u2013 running missions (LFV O\u00d6 JSON)",
+        "ooe_units": "Upper Austria \u2013 deployed brigades (LFV O\u00d6 JSON)",
+        "ooe_history": "Upper Austria \u2013 today (LFV O\u00d6 JSON)",
+        "ooe_history_6h": "Upper Austria \u2013 last 6 hours (LFV O\u00d6 JSON)",
+        "ooe_history_48h": "Upper Austria \u2013 last 48 hours (LFV O\u00d6 JSON)",
         "stmk_active": "Styria \u2013 running missions (LFV)",
         "stmk_units": "Styria \u2013 brigades in action (LFV)",
         "stmk_history": "Styria \u2013 finished missions, 24 h (LFV)"
@@ -130,7 +134,9 @@
       "options": {
         "wastl_incidents": "WASTL mission table ([icon] station | town | type | time)",
         "wastl_units": "WASTL brigade table (number + town | type | time)",
-        "ooe": "Upper Austria mission list",
+        "wastl_districts": "WASTL district status XML (GetWastlMain.asp)",
+        "ooe": "Upper Austria mission list (HTML)",
+        "ooe_json": "Upper Austria WebExt2 JSON feed (WGS84 + alarm level)",
         "stmk_csv": "Styria CSV (semicolon separated)"
       }
     },
@@ -138,13 +144,16 @@
       "options": {
         "active_operations": "Running missions",
         "deployed_fire_brigade": "Deployed fire brigades",
-        "completed_missions": "Finished missions"
+        "completed_missions": "Finished missions",
+        "district_status": "District alert status"
       }
     },
     "window": {
       "options": {
         "live": "Live",
+        "6h": "Last 6 hours",
         "24h": "Last 24 hours",
+        "48h": "Last 48 hours",
         "month": "Month",
         "custom": "Unknown"
       }
@@ -161,10 +170,12 @@
     "sensor": {
       "active_operations": { "name": "Active operations" },
       "deployed_fire_brigade": { "name": "Deployed fire brigades" },
-      "completed_missions": { "name": "Completed missions" }
+      "completed_missions": { "name": "Completed missions" },
+      "district_status": { "name": "District alert status" }
     },
     "binary_sensor": {
-      "active_operations": { "name": "Operations running" }
+      "active_operations": { "name": "Operations running" },
+      "high_severity_operations": { "name": "High severity operations" }
     }
   }
 }

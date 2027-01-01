@@ -92,6 +92,14 @@ def ooe_document() -> bytes:
     return (FIXTURES / "ooe_liste.html").read_bytes()
 
 
+def ooe_json_document() -> bytes:
+    return (FIXTURES / "ooe_json.txt").read_bytes()
+
+
+def wastl_districts_document() -> bytes:
+    return (FIXTURES / "wastl_districts.xml").read_bytes()
+
+
 def stmk_document() -> bytes:
     return (FIXTURES / "stmk_liste.csv").read_bytes()
 
@@ -101,6 +109,7 @@ def documents() -> dict[str, bytes]:
     noe_active = const.SOURCES["noe_active"]["url"]
     noe_units = const.SOURCES["noe_units"]["url"]
     noe_history = const.SOURCES["noe_history"]["url"]
+    noe_districts = const.SOURCES["noe_districts"]["url"]
     ooe_active = const.SOURCES["ooe_active"]["url"]
     ooe_history = const.SOURCES["ooe_history"]["url"]
     stmk = const.SOURCES["stmk_active"]["url"]
@@ -108,8 +117,9 @@ def documents() -> dict[str, bytes]:
         noe_active: wastl_document("wastl_aktuell.html"),
         noe_units: wastl_document("wastl_ffim.html"),
         noe_history: wastl_document("wastl_historie.html"),
-        ooe_active: ooe_document(),
-        ooe_history: ooe_document(),
+        noe_districts: wastl_districts_document(),
+        ooe_active: ooe_json_document(),
+        ooe_history: ooe_json_document(),
         stmk: stmk_document(),
     }
 
@@ -169,8 +179,31 @@ def test_parser_lower_austria_units() -> None:
     equal(rows[0]["brigade_code"], "140302", "brigade number is kept")
     equal(rows[0]["brigade"], "Musterdorf", "brigade name")
     equal(rows[0]["municipality"], "Musterdorf", "municipality")
+    equal(rows[0]["district"], "Mödling", "district decoded from brigade code 14xxxx")
+    equal(rows[0]["district_code"], "14", "district code decoded from brigade code")
+    equal(rows[1]["district"], "Bruck/Leitha", "district decoded from 03xxxx")
+    equal(rows[2]["district"], "Wr. Neustadt", "district decoded from 21xxxx")
     equal(rows[1]["category"], "technical", "category of T1")
     equal(rows[0]["kind"], const.KIND_UNITS, "kind")
+
+
+def test_parser_wastl_districts() -> None:
+    print("\n[parser] Lower Austria - WASTL district status XML")
+    source = dict(const.SOURCES["noe_districts"])
+    text = P.decode_bytes(wastl_districts_document(), "utf-8")
+    rows = P.sort_rows(P.parse_source(text, source, datetime.now(P.TZ)))
+    equal(len(rows), 4, "four BAZ zones parsed")
+    equal(rows[0]["district"], "Wr. Neustadt", "highest alert stage sorted first")
+    equal(rows[0]["alert_stage"], 2, "alert stage 2")
+    equal(rows[0]["active_operations"], 2, "district active count")
+    equal(rows[0]["deployed_brigades"], 4, "district deployed count")
+    equal(rows[0]["online"], True, "green LED = online")
+    summary = P.summarize_districts(rows)
+    equal(summary["max_alert_stage"], 2, "max alert stage")
+    equal(summary["active_districts"], 2, "two elevated districts")
+    equal(summary["total_incidents"], 3, "total incidents")
+    equal(summary["total_brigades"], 6, "total brigades")
+    equal(summary["offline_centers"], ["BAZ Mödling"], "red LED center detected")
 
 
 def test_parser_wastl_ids_survive_the_relative_age() -> None:
@@ -214,9 +247,9 @@ def test_parser_lower_austria_history() -> None:
 
 
 def test_parser_upper_austria() -> None:
-    print("\n[parser] Upper Austria")
+    print("\n[parser] Upper Austria (legacy HTML)")
     text = P.decode_bytes(ooe_document(), "utf-8")
-    raw = {**dict(const.SOURCES["ooe_active"]), "filter": None}
+    raw = {**dict(const.SOURCES["ooe_active"]), "parser": const.PARSER_OOE, "filter": None}
     rows = P.parse_source(text, raw, datetime.now(P.TZ))
     equal(len(rows), 3, "row count without the running filter")
     first = rows[0]
@@ -241,10 +274,50 @@ def test_parser_upper_austria() -> None:
     equal(rows[2]["category"], "technical", "blue chip = technical")
     equal(rows[2]["district_code"], "UU", "district code of row 2")
 
-    filtered = P.parse_source(text, dict(const.SOURCES["ooe_active"]), datetime.now(P.TZ))
+    filtered = P.parse_source(
+        text, {**dict(const.SOURCES["ooe_active"]), "parser": const.PARSER_OOE}, datetime.now(P.TZ)
+    )
     equal(len(filtered), 1, "the source filter keeps only the running mission")
-    closed = P.parse_source(text, dict(const.SOURCES["ooe_history"]), datetime.now(P.TZ))
+    closed = P.parse_source(
+        text, {**dict(const.SOURCES["ooe_history"]), "parser": const.PARSER_OOE}, datetime.now(P.TZ)
+    )
     equal(len(closed), 2, "history filter keeps the finished missions")
+
+
+def test_parser_upper_austria_json() -> None:
+    print("\n[parser] Upper Austria (WebExt2 JSON)")
+    text = P.decode_bytes(ooe_json_document(), "utf-8")
+    raw = {**dict(const.SOURCES["ooe_active"]), "filter": None}
+    rows = P.parse_source(text, raw, datetime.now(P.TZ))
+    equal(len(rows), 3, "three missions parsed from JSON")
+    first = rows[0]
+    equal(first["mission_number"], "E270100072", "official mission number")
+    equal(first["municipality"], "Handenberg", "municipality")
+    equal(first["district"], "Braunau", "district")
+    equal(first["district_code"], "BR", "district code")
+    equal(first["address"], "Hauptstraße 12", "structured street address")
+    equal(first["latitude"], 48.1234, "exact WGS84 latitude")
+    equal(first["longitude"], 13.0123, "exact WGS84 longitude")
+    equal(first["alarm_level"], 2, "official alarmstufe")
+    equal(first["severity"], "high", "alarmstufe 2 = high severity")
+    equal(first["category"], "fire", "BRAND = fire")
+    equal(first["sub_type"], "Stallgebäude", "sub_type kept when different")
+    equal(first["units"][0]["code"], "400201", "official fwnr kept")
+    equal(first["running"], True, "status offen = running")
+
+    second = rows[1]
+    equal(second["unit_count"], 2, "two brigades")
+    equal(second["duration_minutes"], 24, "exact duration from startzeit/inzeit")
+    equal(second["running"], False, "abgeschlossen = not running")
+
+    third = rows[2]
+    equal(third["category"], "hazardous", "Ölspur classified as hazardous")
+    equal(third["duration_minutes"], 38, "duration of third mission")
+
+    active_only = P.parse_source(text, dict(const.SOURCES["ooe_active"]), datetime.now(P.TZ))
+    equal(len(active_only), 1, "active filter keeps only running JSON mission")
+    closed_only = P.parse_source(text, dict(const.SOURCES["ooe_history"]), datetime.now(P.TZ))
+    equal(len(closed_only), 2, "history filter keeps closed JSON missions")
 
 
 def test_parser_styria() -> None:
@@ -255,6 +328,7 @@ def test_parser_styria() -> None:
     equal(len(rows), 2, "only the running missions survive the filter")
     equal(rows[0]["municipality"], "Arnfels", "municipality")
     equal(rows[0]["district_code"], "LB", "district code")
+    equal(rows[0]["district"], "Leibnitz", "Styrian full district name resolved")
     equal(rows[0]["keyword"], "T01", "keyword from sub_tycod")
     equal(rows[0]["category"], "technical", "category")
     equal(rows[0]["unit_count"], 1, "assigned units")
@@ -317,10 +391,16 @@ def test_setup_entry() -> None:
     hass, entry, ok = ha_stub.run(setup_region(const.REGION_NOE))
     check(ok, "async_setup_entry returned True")
     coordinator = entry.runtime_data
-    equal(sorted(coordinator.data), ["noe_active", "noe_history", "noe_units"], "data per source")
+    equal(
+        sorted(coordinator.data),
+        ["noe_active", "noe_districts", "noe_history", "noe_units"],
+        "data per source",
+    )
     equal(len(coordinator.data["noe_active"]), 3, "active rows")
+    equal(coordinator.data["noe_active"][0]["district"], "Mödling", "cross-linked district on active row")
+    equal(coordinator.data["noe_active"][0]["unit_count"], 1, "cross-linked unit_count on active row")
     equal(coordinator.update_interval, __import__("datetime").timedelta(minutes=30), "interval")
-    equal(len(coordinator.sources), 3, "three sources")
+    equal(len(coordinator.sources), 4, "four sources")
     equal(coordinator.fetched_at is not None, True, "fetched_at set")
     equal(coordinator.last_error, None, "no error")
     equal(
@@ -343,16 +423,17 @@ def test_entities() -> None:
     hass, entry, _ = ha_stub.run(setup_region(const.REGION_NOE))
     sensors = Collector()
     ha_stub.run(sensor_module.async_setup_entry(hass, entry, sensors))
-    equal(len(sensors), 3, "three sensors")
+    equal(len(sensors), 4, "four sensors")
     by_key = {entity.translation_key: entity for entity in sensors}
     equal(
         sorted(by_key),
-        [const.KIND_ACTIVE, const.KIND_HISTORY, const.KIND_UNITS],
+        [const.KIND_ACTIVE, const.KIND_HISTORY, const.KIND_UNITS, const.KIND_DISTRICTS],
         "translation keys",
     )
     equal(by_key[const.KIND_ACTIVE].native_value, 3, "active count")
     equal(by_key[const.KIND_UNITS].native_value, 3, "unit count")
     equal(by_key[const.KIND_HISTORY].native_value, 3, "history count")
+    equal(by_key[const.KIND_DISTRICTS].native_value, 2, "district status max alert stage")
     check(all(entity.available for entity in sensors), "all available")
 
     attributes = by_key[const.KIND_ACTIVE].extra_state_attributes
@@ -360,22 +441,33 @@ def test_entities() -> None:
     equal(len(attributes["incidents"]), 3, "rows exposed")
     equal(attributes["truncated"], False, "not truncated")
     equal(attributes["by_category"], {"fire": 1, "technical": 1, "exercise": 1}, "category counters")
+    equal(attributes["by_severity"], {"medium": 2, "info": 1}, "severity counters")
+    equal(attributes["max_severity"], "medium", "max severity")
+    equal(attributes["high_severity_count"], 0, "high severity count")
+    equal(attributes["by_district"], {"Mödling": 1, "Bruck/Leitha": 1, "Wr. Neustadt": 1}, "NÖ districts populated via cross-link")
     equal(attributes["latest_incident"]["municipality"], "Musterdorf", "newest first")
     equal(attributes["source_url"], const.SOURCES["noe_active"]["url"], "source url")
     equal(attributes["color_legend"]["high"], "#dc2626", "legend attribute")
     equal(attributes["longest_running"]["running"], True, "longest running helper")
 
+    district_attrs = by_key[const.KIND_DISTRICTS].extra_state_attributes
+    equal(district_attrs["max_alert_stage"], 2, "district max stage attribute")
+    equal(district_attrs["active_districts"], 2, "active districts count")
+    equal(len(district_attrs["districts"]), 4, "all BAZ rows exposed")
+
     history_attributes = by_key[const.KIND_HISTORY].extra_state_attributes
     check("average_duration_minutes" not in history_attributes, "no durations for WASTL history")
+    equal(history_attributes["by_hour"], {"13": 1, "14": 1, "15": 1}, "hourly histogram populated")
     equal(by_key[const.KIND_ACTIVE].device_info["identifiers"], {(const.DOMAIN, entry.entry_id)}, "device info")
 
     binaries: list = Collector()
     ha_stub.run(binary_sensor_module.async_setup_entry(hass, entry, binaries))
-    equal(len(binaries), 1, "one binary sensor")
-    equal(binaries[0].is_on, True, "missions running")
-    equal(binaries[0]._attr_device_class, "safety", "device class")
-    equal(binaries[0].translation_key, const.KIND_ACTIVE, "translation key")
-    equal(binaries[0].extra_state_attributes["count"], 3, "count attribute")
+    equal(len(binaries), 2, "two binary sensors (running + high severity)")
+    by_bin = {b.translation_key: b for b in binaries}
+    equal(by_bin[const.KIND_ACTIVE].is_on, True, "missions running")
+    equal(by_bin[const.KIND_ACTIVE]._attr_device_class, "safety", "device class")
+    equal(by_bin[const.KIND_ACTIVE].extra_state_attributes["count"], 3, "count attribute")
+    equal(by_bin["high_severity_operations"].is_on, False, "no high severity in NÖ fixture")
 
 
 def test_max_items_and_filter() -> None:
@@ -443,7 +535,7 @@ def test_partial_failure() -> None:
     equal(states[const.KIND_ACTIVE], True, "active sensor available")
     equal(
         sorted(coordinator.data),
-        ["noe_active", "noe_units"],
+        ["noe_active", "noe_districts", "noe_units"],
         "only readable sources in the data",
     )
 
@@ -468,7 +560,7 @@ def test_shared_url_is_fetched_once() -> None:
 
 
 def test_upper_austria_setup() -> None:
-    print("\n[integration] Upper Austria")
+    print("\n[integration] Upper Austria (JSON + WGS84 + high severity)")
     hass, entry, _ = ha_stub.run(setup_region(const.REGION_OOE))
     coordinator = entry.runtime_data
     sensors = Collector()
@@ -477,9 +569,36 @@ def test_upper_austria_setup() -> None:
     equal(by_key[const.KIND_ACTIVE].native_value, 1, "running missions")
     equal(by_key[const.KIND_UNITS].native_value, 1, "brigades of the running mission")
     equal(by_key[const.KIND_HISTORY].native_value, 2, "finished missions")
-    durations = by_key[const.KIND_HISTORY].extra_state_attributes["average_duration_minutes"]
-    equal(durations, 31, "average duration (24 and 38 minutes)")
+    active_attrs = by_key[const.KIND_ACTIVE].extra_state_attributes
+    equal(active_attrs["max_severity"], "high", "alarmstufe 2 sets max_severity=high")
+    equal(active_attrs["high_severity_count"], 1, "one high severity active mission")
+    check("nearest_incident" in active_attrs, "nearest_incident computed from upstream WGS84")
+    check(active_attrs["nearest_incident"]["distance_km"] > 0, "distance_km positive")
+    check(active_attrs["nearest_incident"]["bearing"] in ("N", "NO", "O", "SO", "S", "SW", "W", "NW"), "bearing set")
+    hist_attrs = by_key[const.KIND_HISTORY].extra_state_attributes
+    equal(hist_attrs["average_duration_minutes"], 31, "average duration (24 and 38 minutes)")
+    equal(hist_attrs["median_duration_minutes"], 31, "median duration")
+    equal(hist_attrs["max_duration_minutes"], 38, "max duration")
+    equal(hist_attrs["total_unit_deployments"], 3, "total unit deployments in history")
     equal(len(coordinator.failed_sources), 0, "no failed source")
+
+    binaries = Collector()
+    ha_stub.run(binary_sensor_module.async_setup_entry(hass, entry, binaries))
+    by_bin = {b.translation_key: b for b in binaries}
+    equal(by_bin["high_severity_operations"].is_on, True, "high severity binary sensor turns on")
+
+    markers = Collector()
+    ha_stub.run(geo_location_module.async_setup_entry(hass, entry, markers))
+    equal(len(markers), 1, "one upstream WGS84 marker created")
+    equal(markers[0].latitude, 48.1234, "upstream latitude used directly")
+    equal(markers[0].longitude, 13.0123, "upstream longitude used directly")
+    equal(markers[0].extra_state_attributes["coordinates_source"], "upstream", "no nominatim needed")
+    equal(markers[0].extra_state_attributes["mission_number"], "E270100072", "mission_number on marker")
+    equal(markers[0].extra_state_attributes["alarm_level"], 2, "alarm_level on marker")
+    check(
+        not any("nominatim" in url for url in hass.session.requests),
+        "zero nominatim requests for upstream WGS84 coordinates",
+    )
 
 
 def test_custom_source() -> None:
@@ -499,7 +618,7 @@ def test_custom_source() -> None:
     hass = ha_stub.FakeHass(ha_stub.Session(docs))
     entry = ha_stub.add_entry(hass, title="Custom", options=options)
     ha_stub.run(integration.async_setup_entry(hass, entry))
-    equal(len(entry.runtime_data.sources), 4, "custom source added")
+    equal(len(entry.runtime_data.sources), 5, "custom source added")
     sensors = Collector()
     ha_stub.run(sensor_module.async_setup_entry(hass, entry, sensors))
     custom = [entity for entity in sensors if entity.name == "My own table"]
@@ -684,6 +803,25 @@ def test_migration() -> None:
     entry.version = 9
     check(not ha_stub.run(integration.async_migrate_entry(hass, entry)), "future version refused")
 
+    # minor migration 2.1 -> 2.2 adds noe_districts to existing Lower Austria entries
+    v21 = ha_stub.add_entry(
+        hass,
+        title="Existing NOE",
+        options={
+            const.CONF_REGION: const.REGION_NOE,
+            const.CONF_SOURCES: {
+                const.KIND_ACTIVE: "noe_active",
+                const.KIND_UNITS: "noe_units",
+                const.KIND_HISTORY: "noe_history",
+            },
+        },
+        version=2,
+        minor_version=1,
+    )
+    check(ha_stub.run(integration.async_migrate_entry(hass, v21)), "2.1 -> 2.2 migration returns True")
+    equal(v21.minor_version, 2, "minor version bumped to 2")
+    equal(v21.options[const.CONF_SOURCES][const.KIND_DISTRICTS], "noe_districts", "noe_districts added")
+
 
 def test_translations() -> None:
     print("\n[translations]")
@@ -727,6 +865,10 @@ def test_translations() -> None:
         check(
             const.KIND_ACTIVE in translations["entity"]["binary_sensor"],
             f"{name}: entity.binary_sensor.{const.KIND_ACTIVE} exists",
+        )
+        check(
+            "high_severity_operations" in translations["entity"]["binary_sensor"],
+            f"{name}: entity.binary_sensor.high_severity_operations exists",
         )
         for step in ("init", "general", "sources", "add_page", "remove_page"):
             check(step in translations["options"]["step"], f"{name}: options.step.{step} exists")

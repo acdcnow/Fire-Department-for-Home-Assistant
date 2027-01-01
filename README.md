@@ -3,7 +3,7 @@
 # Fire Department Austria
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
-[![version](https://img.shields.io/badge/version-3.0.1-blue.svg)](https://github.com/acdcnow/fire-department-for-Home-Assistant/releases)
+[![version](https://img.shields.io/badge/version-3.1.0-blue.svg)](https://github.com/acdcnow/fire-department-for-Home-Assistant/releases)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.9%2B-41BDF5.svg)](https://www.home-assistant.io/)
 [![license](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 
@@ -132,8 +132,10 @@ network or other lists in the same format can be added:
 | `sensor.<name>_active_operations` | Number of running missions |
 | `sensor.<name>_deployed_fire_brigades` | Number of deployed brigades |
 | `sensor.<name>_completed_missions` | Number of finished missions of the window |
+| `sensor.<name>_district_status` | Highest active WASTL district alert stage (0–3) with all 24 NÖ BAZ zones in attributes (Lower Austria) |
 | `binary_sensor.<name>_operations_running` | `on` while at least one mission is running (`device_class: safety`) |
-| `geo_location.<name>_<alarm>_<town>` | One map marker per running mission (`source: fire_department`), created and removed with the mission |
+| `binary_sensor.<name>_high_severity_operations` | `on` while at least one high-severity / alarm level ≥ 2 mission is running (`device_class: safety`) |
+| `geo_location.<name>_<alarm>_<town>` | One map marker per running mission (`source: fire_department`), using exact upstream WGS84 coordinates when available (OÖ) or cached OSM municipality lookup |
 
 ### Attributes
 
@@ -200,7 +202,8 @@ The `dashboard files` folder contains ready to paste cards:
 
 | File | Content |
 | --- | --- |
-| [`pro/fire_department_pro.yaml`](dashboard%20files/pro/README.md) | **Recommended:** complete dashboard with KPI tiles, live map, group bars and tables for all three views - works without adjusting a single entity id |
+| [`command_center/fire_department_command_center.yaml`](dashboard%20files/command_center/README.md) | **New (Recommended):** commercial-grade EOC Command Center on HA Sections layout with **Standard / Mid / Expert** view modes selectable via a top-of-page badge bar, WASTL 24-district alert matrix, proximity radar and full diagnostics |
+| [`pro/fire_department_pro.yaml`](dashboard%20files/pro/README.md) | Multi-view dashboard with KPI tiles, live map, group bars and tables - works without adjusting a single entity id |
 | `active_operations.yaml` | Grid with running missions, brigade list and history, colour coded |
 | `deployed_brigades.yaml` | Single card with all deployed brigades |
 | `completed_missions.yaml` | Single card with the mission history |

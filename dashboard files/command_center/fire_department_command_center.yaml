@@ -1,0 +1,1428 @@
+# =============================================================================
+#  Fire Department Austria · EOC Command Center Dashboard
+#  Commercial-Grade Operations Console with Standard / Mid / Expert View Modes
+#  ---------------------------------------------------------------------------
+#  Compatible with: Fire Department Austria 3.x (Home Assistant 2026.9+)
+#  Layout engine:   Home Assistant Sections (responsive 4-column EOC grid)
+#  Entity binding:  100% dynamic via `source_kind` & `geo_location` attributes
+#                   (zero hardcoded sensor entity IDs; supports NÖ, OÖ, STMK
+#                   and custom sources simultaneously in DE or EN)
+#
+#  VIEW MODES (selectable via the top-of-page badge bar):
+#    [Standard]  Executive at-a-glance status banner, 4 KPI tiles, live map,
+#                and compact newest-incidents feed.
+#    [Mid]       Adds tactical analytics (category, severity, district,
+#                federal state & keyword breakdowns), full searchable/sortable
+#                Running Missions & Deployed Brigades tables, and 24h trend.
+#    [Expert]    Adds Proximity & Geo-Location Radar (sorted by distance +
+#                OSM/Google Maps links), 24h Hourly Operational Tempo chart,
+#                Multi-Unit & High-Severity Watchlist, complete 24h Mission
+#                History Ledger, Top Brigades / Control Centers, official
+#                source maps (NÖ/OÖ/STMK), and full Integration Diagnostics.
+#
+#  PREREQUISITES:
+#    1. One Home Assistant helper (Settings -> Devices & Services -> Helpers
+#       -> Create Helper -> Dropdown):
+#         Entity ID: input_select.fire_department_view_mode
+#         Options:   Standard, Mid, Expert
+#       (Or paste the 6-line YAML snippet from README.md into configuration.yaml)
+#    2. HACS Frontend cards (same set as fire_department_pro.yaml):
+#         - mushroom (v4+ for mushroom-template-badge & mushroom-template-card)
+#         - flex-table-card
+#         - auto-entities
+#         - card-mod (optional, recommended for commercial EOC styling)
+# =============================================================================
+
+title: Feuerwehr Einsatzleitstelle
+
+views:
+  - title: Command Center
+    path: command-center
+    icon: mdi:shield-flame
+    type: sections
+    max_columns: 4
+    dense_section_placement: true
+
+    # =========================================================================
+    # TOP-OF-PAGE BADGE BAR
+    # View Mode Selector Badges (Standard | Mid | Expert) + Live Telemetry Pills
+    # =========================================================================
+    badges:
+      # --- View Mode Selector: STANDARD --------------------------------------
+      - type: custom:mushroom-template-badge
+        label: Ansicht
+        content: Standard
+        icon: mdi:view-dashboard-outline
+        color: >-
+          {% set m = states('input_select.fire_department_view_mode') %}
+          {{ '#2563eb' if m not in ['Mid', 'Expert'] else '#64748b' }}
+        tap_action:
+          action: perform-action
+          perform_action: input_select.select_option
+          target:
+            entity_id: input_select.fire_department_view_mode
+          data:
+            option: Standard
+
+      # --- View Mode Selector: MID -------------------------------------------
+      - type: custom:mushroom-template-badge
+        label: Ansicht
+        content: Mid
+        icon: mdi:chart-box-outline
+        color: >-
+          {{ '#d97706' if is_state('input_select.fire_department_view_mode', 'Mid') else '#64748b' }}
+        tap_action:
+          action: perform-action
+          perform_action: input_select.select_option
+          target:
+            entity_id: input_select.fire_department_view_mode
+          data:
+            option: Mid
+
+      # --- View Mode Selector: EXPERT ----------------------------------------
+      - type: custom:mushroom-template-badge
+        label: Ansicht
+        content: Expert
+        icon: mdi:radar
+        color: >-
+          {{ '#dc2626' if is_state('input_select.fire_department_view_mode', 'Expert') else '#64748b' }}
+        tap_action:
+          action: perform-action
+          perform_action: input_select.select_option
+          target:
+            entity_id: input_select.fire_department_view_mode
+          data:
+            option: Expert
+
+      # --- Live Operations Status Badge --------------------------------------
+      - type: custom:mushroom-template-badge
+        label: Lage
+        content: >-
+          {% set active = states.sensor
+             | selectattr('attributes.source_kind', 'defined')
+             | selectattr('attributes.source_kind', 'eq', 'active_operations')
+             | rejectattr('state', 'in', ['unknown', 'unavailable'])
+             | map(attribute='state') | map('int') | sum %}
+          {{ 'LIVE · ' ~ active ~ ' aktiv' if active > 0 else 'RUHIG · 0 aktiv' }}
+        icon: >-
+          {% set active = states.sensor
+             | selectattr('attributes.source_kind', 'defined')
+             | selectattr('attributes.source_kind', 'eq', 'active_operations')
+             | rejectattr('state', 'in', ['unknown', 'unavailable'])
+             | map(attribute='state') | map('int') | sum %}
+          {{ 'mdi:fire-alert' if active > 0 else 'mdi:shield-check' }}
+        color: >-
+          {% set ns = namespace(active=0, high=0) %}
+          {% for s in states.sensor | selectattr('attributes.source_kind', 'defined') | selectattr('attributes.source_kind', 'eq', 'active_operations') | rejectattr('state', 'in', ['unknown', 'unavailable']) | list %}
+            {% set ns.active = ns.active + (s.state | int(0)) %}
+            {% for inc in state_attr(s.entity_id, 'incidents') or [] %}
+              {% if inc.severity == 'high' %}{% set ns.high = ns.high + 1 %}{% endif %}
+            {% endfor %}
+          {% endfor %}
+          {% if ns.high > 0 %}#dc2626{% elif ns.active > 0 %}#f59e0b{% else %}#16a34a{% endif %}
+
+      # --- Deployed Brigades Badge -------------------------------------------
+      - type: custom:mushroom-template-badge
+        label: Kräfte
+        content: >-
+          {% set units = states.sensor
+             | selectattr('attributes.source_kind', 'defined')
+             | selectattr('attributes.source_kind', 'eq', 'deployed_fire_brigade')
+             | rejectattr('state', 'in', ['unknown', 'unavailable'])
+             | map(attribute='state') | map('int') | sum %}
+          {{ units }} FF
+        icon: mdi:fire-truck
+        color: >-
+          {% set units = states.sensor
+             | selectattr('attributes.source_kind', 'defined')
+             | selectattr('attributes.source_kind', 'eq', 'deployed_fire_brigade')
+             | rejectattr('state', 'in', ['unknown', 'unavailable'])
+             | map(attribute='state') | map('int') | sum %}
+          {{ '#ea580c' if units > 0 else '#64748b' }}
+
+      # --- Nearest Incident Proximity Badge ----------------------------------
+      - type: custom:mushroom-template-badge
+        label: Distanz
+        content: >-
+          {% set markers = states.geo_location
+             | selectattr('attributes.source', 'defined')
+             | selectattr('attributes.source', 'eq', 'fire_department')
+             | rejectattr('state', 'in', ['unknown', 'unavailable'])
+             | list %}
+          {% if markers %}
+            {% set ns = namespace(best=None, best_m=999999999) %}
+            {% for m in markers %}
+              {% set d = m.state | float(999999999) %}
+              {% set u = state_attr(m.entity_id, 'unit_of_measurement') or 'm' %}
+              {% set dm = d * 1000 if u == 'km' else d %}
+              {% if dm < ns.best_m %}
+                {% set ns.best_m = dm %}
+                {% set ns.best = m %}
+              {% endif %}
+            {% endfor %}
+            {% if ns.best_m < 1000 %}{{ ns.best_m | round(0) | int }} m{% else %}{{ (ns.best_m / 1000) | round(1) }} km{% endif %}
+          {% else %}
+            —
+          {% endif %}
+        icon: mdi:map-marker-distance
+        color: >-
+          {% set markers = states.geo_location
+             | selectattr('attributes.source', 'defined')
+             | selectattr('attributes.source', 'eq', 'fire_department')
+             | rejectattr('state', 'in', ['unknown', 'unavailable'])
+             | list %}
+          {% if markers %}
+            {% set ns = namespace(best_m=999999999) %}
+            {% for m in markers %}
+              {% set d = m.state | float(999999999) %}
+              {% set u = state_attr(m.entity_id, 'unit_of_measurement') or 'm' %}
+              {% set dm = d * 1000 if u == 'km' else d %}
+              {% if dm < ns.best_m %}{% set ns.best_m = dm %}{% endif %}
+            {% endfor %}
+            {% if ns.best_m <= 10000 %}#dc2626{% elif ns.best_m <= 25000 %}#f59e0b{% else %}#0284c7{% endif %}
+          {% else %}#64748b{% endif %}
+
+      # --- WASTL District Max Alert Stage Badge ------------------------------
+      - type: custom:mushroom-template-badge
+        label: Warnstufe
+        content: >-
+          {% set ds = states.sensor
+             | selectattr('attributes.source_kind', 'defined')
+             | selectattr('attributes.source_kind', 'eq', 'district_status')
+             | rejectattr('state', 'in', ['unknown', 'unavailable'])
+             | list %}
+          {% if ds %}
+            {% set st = ds | map(attribute='state') | map('int') | max %}
+            {% set act_d = ds | map(attribute='attributes.active_districts') | select('number') | sum %}
+            Stufe {{ st }}{% if act_d > 0 %} · {{ act_d }} Bez.{% endif %}
+          {% else %}
+            —
+          {% endif %}
+        icon: mdi:map-clock
+        color: >-
+          {% set ds = states.sensor
+             | selectattr('attributes.source_kind', 'defined')
+             | selectattr('attributes.source_kind', 'eq', 'district_status')
+             | rejectattr('state', 'in', ['unknown', 'unavailable'])
+             | list %}
+          {% if ds %}
+            {% set st = ds | map(attribute='state') | map('int') | max %}
+            {% if st >= 3 %}#dc2626{% elif st == 2 %}#ea580c{% elif st == 1 %}#f59e0b{% else %}#16a34a{% endif %}
+          {% else %}#64748b{% endif %}
+
+      # --- Data Freshness / Health Badge -------------------------------------
+      - type: custom:mushroom-template-badge
+        label: Sync
+        content: >-
+          {% set srcs = states.sensor | selectattr('attributes.source_kind', 'defined') | list %}
+          {% set errs = srcs | map(attribute='attributes.last_error') | reject('none') | list %}
+          {% set fetched = srcs | map(attribute='attributes.fetched_at') | reject('none') | sort(reverse=true) | list %}
+          {% if errs %}Fehler{% elif fetched %}{{ (fetched | first) | as_timestamp | timestamp_custom('%H:%M') }}{% else %}—{% endif %}
+        icon: >-
+          {% set srcs = states.sensor | selectattr('attributes.source_kind', 'defined') | list %}
+          {% set errs = srcs | map(attribute='attributes.last_error') | reject('none') | list %}
+          {{ 'mdi:alert-circle' if errs else 'mdi:check-network-outline' }}
+        color: >-
+          {% set srcs = states.sensor | selectattr('attributes.source_kind', 'defined') | list %}
+          {% set errs = srcs | map(attribute='attributes.last_error') | reject('none') | list %}
+          {{ '#dc2626' if errs else '#16a34a' }}
+
+    # =========================================================================
+    # DASHBOARD SECTIONS
+    # =========================================================================
+    sections:
+      # -----------------------------------------------------------------------
+      # 0) AUTO-HIDING SETUP HINT (visible ONLY if view-mode helper is missing)
+      # -----------------------------------------------------------------------
+      - type: grid
+        column_span: 4
+        visibility:
+          - condition: state
+            entity: input_select.fire_department_view_mode
+            state_not: Standard
+          - condition: state
+            entity: input_select.fire_department_view_mode
+            state_not: Mid
+          - condition: state
+            entity: input_select.fire_department_view_mode
+            state_not: Expert
+        cards:
+          - type: markdown
+            grid_options:
+              columns: full
+            content: >-
+              <div style="display:flex;align-items:center;gap:12px;padding:4px 2px">
+                <div style="font-size:1.5em">⚙️</div>
+                <div>
+                  <div style="font-weight:700;font-size:.95em">Ansichtsmodus-Helfer noch nicht angelegt (Standard-Ansicht aktiv)</div>
+                  <div style="opacity:.82;font-size:.86em;margin-top:2px">
+                    Um über die oberen Badges zwischen <b>Standard</b>, <b>Mid</b> und <b>Expert</b> umzuschalten, lege unter
+                    <i>Einstellungen → Geräte &amp; Dienste → Helfer → Dropdown</i> den Helfer
+                    <code>input_select.fire_department_view_mode</code> mit den Optionen <code>Standard</code>, <code>Mid</code>, <code>Expert</code> an.
+                    Dieser Hinweis verschwindet danach automatisch.
+                  </div>
+                </div>
+              </div>
+            card_mod:
+              style: |
+                ha-card {
+                  border: 1px solid rgba(245, 158, 11, 0.45);
+                  border-left: 4px solid #f59e0b;
+                  border-radius: 12px;
+                }
+
+      # -----------------------------------------------------------------------
+      # 1) EXECUTIVE COMMAND HEADER BANNER (Always visible: Standard/Mid/Expert)
+      # -----------------------------------------------------------------------
+      - type: grid
+        column_span: 4
+        cards:
+          - type: markdown
+            grid_options:
+              columns: full
+            content: |-
+              {% set actives = states.sensor | selectattr('attributes.source_kind', 'defined') | selectattr('attributes.source_kind', 'eq', 'active_operations') | list %}
+              {% set units_s = states.sensor | selectattr('attributes.source_kind', 'defined') | selectattr('attributes.source_kind', 'eq', 'deployed_fire_brigade') | list %}
+              {% set hist_s  = states.sensor | selectattr('attributes.source_kind', 'defined') | selectattr('attributes.source_kind', 'eq', 'completed_missions') | list %}
+              {% set all_s   = states.sensor | selectattr('attributes.source_kind', 'defined') | list %}
+              {% set ns = namespace(active=0, high=0, med=0, latest=None, regions=[]) %}
+              {% for s in actives %}
+                {% if s.state not in ['unknown', 'unavailable'] %}
+                  {% set ns.active = ns.active + (s.state | int(0)) %}
+                {% endif %}
+                {% set reg = state_attr(s.entity_id, 'source_region') %}
+                {% if reg and reg not in ns.regions %}{% set ns.regions = ns.regions + [reg] %}{% endif %}
+                {% for inc in state_attr(s.entity_id, 'incidents') or [] %}
+                  {% if inc.severity == 'high' %}{% set ns.high = ns.high + 1 %}{% elif inc.severity == 'medium' %}{% set ns.med = ns.med + 1 %}{% endif %}
+                {% endfor %}
+                {% set li = state_attr(s.entity_id, 'latest_incident') %}
+                {% if li and (ns.latest is none or (li.started and (not ns.latest.started or li.started > ns.latest.started))) %}
+                  {% set ns.latest = li %}
+                {% endif %}
+              {% endfor %}
+              {% set mode = states('input_select.fire_department_view_mode') %}
+              {% set mode = mode if mode in ['Standard', 'Mid', 'Expert'] else 'Standard' %}
+              {% set fetched = all_s | map(attribute='attributes.fetched_at') | reject('none') | sort(reverse=true) | list %}
+              {% set errors = all_s | map(attribute='attributes.last_error') | reject('none') | list %}
+              {% set reg_labels = {'lower_austria': 'NÖ · WASTL', 'upper_austria': 'OÖ · LFV', 'styria': 'ST · LFV', 'custom': 'Custom'} %}
+              {% if ns.high > 0 %}
+                {% set status_txt = 'ERHÖHTE EINSATZLAGE · HOHE DRINGLICHKEIT' %}
+                {% set status_col = '#dc2626' %}
+                {% set status_bg  = 'rgba(220,38,38,0.14)' %}
+              {% elif ns.active > 0 %}
+                {% set status_txt = 'AKTIVER EINSATZBETRIEB' %}
+                {% set status_col = '#f59e0b' %}
+                {% set status_bg  = 'rgba(245,158,11,0.14)' %}
+              {% else %}
+                {% set status_txt = 'REGELBETRIEB · KEINE LAUFENDEN EINSÄTZE' %}
+                {% set status_col = '#16a34a' %}
+                {% set status_bg  = 'rgba(22,163,74,0.14)' %}
+              {% endif %}
+              <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px">
+                <div style="display:flex;flex-direction:column;gap:5px">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                    <span style="display:inline-flex;align-items:center;gap:6px;background:{{ status_bg }};color:{{ status_col }};border:1px solid {{ status_col }}44;border-radius:999px;padding:2px 10px;font-size:.73em;font-weight:700;letter-spacing:.06em">
+                      ● {{ status_txt }}
+                    </span>
+                    <span style="display:inline-block;background:rgba(148,163,184,0.16);border-radius:999px;padding:2px 9px;font-size:.72em;font-weight:600;letter-spacing:.05em;text-transform:uppercase">
+                      MODUS: {{ mode }}
+                    </span>
+                    {% for r in ns.regions %}
+                    <span style="display:inline-block;background:rgba(37,99,235,0.13);color:var(--primary-text-color);border:1px solid rgba(37,99,235,0.28);border-radius:999px;padding:2px 8px;font-size:.72em;font-weight:600">{{ reg_labels.get(r, r) }}</span>
+                    {% endfor %}
+                  </div>
+                  <div style="font-size:1.05em;font-weight:700;margin-top:2px">
+                    {% if ns.latest %}
+                      Letzter Alarm:
+                      <span style="display:inline-block;background:{{ ns.latest.color or '#64748b' }};color:#fff;border-radius:5px;padding:0 6px;font-size:.82em;font-weight:700;margin:0 4px">{{ ns.latest.keyword or ns.latest.category | upper }}</span>
+                      {{ ns.latest.municipality or '-' }}{% if ns.latest.district %} ({{ ns.latest.district }}){% endif %}
+                      — <span style="font-weight:500;opacity:.88">{{ ns.latest.type or '-' }}</span>
+                    {% else %}
+                      Alle überwachten Leitstellen melden aktuell keine offenen Einsätze.
+                    {% endif %}
+                  </div>
+                </div>
+                <div style="text-align:right;font-size:.8em;opacity:.75;font-variant-numeric:tabular-nums">
+                  {% if fetched %}<div>Stand: <b>{{ (fetched | first) | as_timestamp | timestamp_custom('%d.%m.%Y %H:%M') }}</b></div>{% endif %}
+                  {% if ns.high > 0 or ns.med > 0 %}<div>Priorität: <span style="color:#dc2626;font-weight:700">{{ ns.high }} Hoch</span> · <span style="color:#d97706;font-weight:700">{{ ns.med }} Mittel</span></div>{% endif %}
+                  {% if errors %}<div style="color:#dc2626;font-weight:600">⚠ Quellenfehler aktiv</div>{% endif %}
+                </div>
+              </div>
+            card_mod:
+              style: |
+                ha-card {
+                  border-radius: 14px;
+                  border: 1px solid rgba(148, 163, 184, 0.22);
+                  background: linear-gradient(135deg, rgba(15, 23, 42, 0.06), rgba(30, 41, 59, 0.02));
+                }
+
+      # -----------------------------------------------------------------------
+      # 2) CORE 4-KPI EXECUTIVE STRIP (Always visible: Standard/Mid/Expert)
+      # -----------------------------------------------------------------------
+      - type: grid
+        column_span: 4
+        cards:
+          - type: grid
+            columns: 4
+            square: false
+            grid_options:
+              columns: full
+            cards:
+              # KPI 1: Active Operations
+              - type: custom:mushroom-template-card
+                primary: >-
+                  {{ states.sensor
+                     | selectattr('attributes.source_kind', 'defined')
+                     | selectattr('attributes.source_kind', 'eq', 'active_operations')
+                     | rejectattr('state', 'in', ['unknown', 'unavailable'])
+                     | map(attribute='state') | map('int') | sum }}
+                secondary: |-
+                  {% set actives = states.sensor | selectattr('attributes.source_kind', 'defined') | selectattr('attributes.source_kind', 'eq', 'active_operations') | list %}
+                  {% set ns = namespace(oldest=None) %}
+                  {% for s in actives %}
+                    {% set r = state_attr(s.entity_id, 'longest_running') %}
+                    {% if r and (r.started or r.age) %}
+                      {% if ns.oldest is none or (r.started and (not ns.oldest.started or r.started < ns.oldest.started)) %}
+                        {% set ns.oldest = r %}
+                      {% endif %}
+                    {% endif %}
+                  {% endfor %}
+                  Laufende Einsätze
+                  {%- if ns.oldest %} · seit {{ ns.oldest.age or ns.oldest.time }} ({{ ns.oldest.municipality }}){% endif %}
+                icon: mdi:fire-alert
+                icon_color: red
+                multiline_secondary: true
+                tap_action:
+                  action: none
+                card_mod:
+                  style: |
+                    ha-card {
+                      --mush-icon-size: 42px;
+                      border-radius: 12px;
+                      border: 1px solid rgba(148, 163, 184, 0.18);
+                      border-top: 3px solid #dc2626;
+                    }
+
+              # KPI 2: Deployed Brigades
+              - type: custom:mushroom-template-card
+                primary: >-
+                  {{ states.sensor
+                     | selectattr('attributes.source_kind', 'defined')
+                     | selectattr('attributes.source_kind', 'eq', 'deployed_fire_brigade')
+                     | rejectattr('state', 'in', ['unknown', 'unavailable'])
+                     | map(attribute='state') | map('int') | sum }}
+                secondary: |-
+                  {% set active = states.sensor | selectattr('attributes.source_kind', 'defined') | selectattr('attributes.source_kind', 'eq', 'active_operations') | rejectattr('state', 'in', ['unknown', 'unavailable']) | map(attribute='state') | map('int') | sum %}
+                  {% set units = states.sensor | selectattr('attributes.source_kind', 'defined') | selectattr('attributes.source_kind', 'eq', 'deployed_fire_brigade') | rejectattr('state', 'in', ['unknown', 'unavailable']) | map(attribute='state') | map('int') | sum %}
+                  Feuerwehren im Einsatz
+                  {%- if active > 0 and units > 0 %} · Ø {{ (units / active) | round(1) }} FF/Einsatz{% endif %}
+                icon: mdi:fire-truck
+                icon_color: amber
+                multiline_secondary: true
+                tap_action:
+                  action: none
+                card_mod:
+                  style: |
+                    ha-card {
+                      --mush-icon-size: 42px;
+                      border-radius: 12px;
+                      border: 1px solid rgba(148, 163, 184, 0.18);
+                      border-top: 3px solid #f59e0b;
+                    }
+
+              # KPI 3: Completed Missions (24h)
+              - type: custom:mushroom-template-card
+                primary: >-
+                  {{ states.sensor
+                     | selectattr('attributes.source_kind', 'defined')
+                     | selectattr('attributes.source_kind', 'eq', 'completed_missions')
+                     | rejectattr('state', 'in', ['unknown', 'unavailable'])
+                     | map(attribute='state') | map('int') | sum }}
+                secondary: |-
+                  {% set histories = states.sensor | selectattr('attributes.source_kind', 'defined') | selectattr('attributes.source_kind', 'eq', 'completed_missions') | list %}
+                  {% set durs = histories | map(attribute='attributes.average_duration') | select('string') | list %}
+                  {% set maxd = histories | map(attribute='attributes.max_duration_minutes') | select('number') | list %}
+                  Abgeschlossen (24 h)
+                  {%- if durs %} · Ø {{ durs | first }}{% endif %}
+                  {%- if maxd %} · Max {{ maxd | max }}m{% endif %}
+                icon: mdi:clipboard-check-outline
+                icon_color: blue
+                multiline_secondary: true
+                tap_action:
+                  action: none
+                card_mod:
+                  style: |
+                    ha-card {
+                      --mush-icon-size: 42px;
+                      border-radius: 12px;
+                      border: 1px solid rgba(148, 163, 184, 0.18);
+                      border-top: 3px solid #2563eb;
+                    }
+
+              # KPI 4: Nearest Running Mission (Geo-Proximity + Bearing)
+              - type: custom:mushroom-template-card
+                primary: >-
+                  {% set ns = namespace(best_m=999999999, bearing='') %}
+                  {% for s in states.sensor | selectattr('attributes.source_kind', 'defined') | selectattr('attributes.source_kind', 'eq', 'active_operations') | list %}
+                    {% set ni = state_attr(s.entity_id, 'nearest_incident') %}
+                    {% if ni and ni.distance_m is defined and ni.distance_m < ns.best_m %}
+                      {% set ns.best_m = ni.distance_m %}
+                      {% set ns.bearing = ni.bearing or '' %}
+                    {% endif %}
+                  {% endfor %}
+                  {% for m in states.geo_location | selectattr('attributes.source', 'defined') | selectattr('attributes.source', 'eq', 'fire_department') | rejectattr('state', 'in', ['unknown', 'unavailable']) | list %}
+                    {% set d = m.state | float(999999999) %}
+                    {% set u = state_attr(m.entity_id, 'unit_of_measurement') or 'm' %}
+                    {% set dm = d * 1000 if u == 'km' else d %}
+                    {% if dm < ns.best_m %}
+                      {% set ns.best_m = dm %}
+                      {% set ns.bearing = '' %}
+                    {% endif %}
+                  {% endfor %}
+                  {% if ns.best_m < 999999999 %}
+                    {% if ns.best_m < 1000 %}{{ ns.best_m | round(0) | int }} m{% else %}{{ (ns.best_m / 1000) | round(1) }} km{% endif %}{% if ns.bearing %} {{ ns.bearing }}{% endif %}
+                  {% else %}
+                    Frei
+                  {% endif %}
+                secondary: |-
+                  {% set ns = namespace(best_m=999999999, label='') %}
+                  {% for s in states.sensor | selectattr('attributes.source_kind', 'defined') | selectattr('attributes.source_kind', 'eq', 'active_operations') | list %}
+                    {% set ni = state_attr(s.entity_id, 'nearest_incident') %}
+                    {% if ni and ni.distance_m is defined and ni.distance_m < ns.best_m %}
+                      {% set ns.best_m = ni.distance_m %}
+                      {% set ns.label = (ni.keyword or '') ~ ' ' ~ (ni.municipality or '') %}
+                    {% endif %}
+                  {% endfor %}
+                  {% for m in states.geo_location | selectattr('attributes.source', 'defined') | selectattr('attributes.source', 'eq', 'fire_department') | rejectattr('state', 'in', ['unknown', 'unavailable']) | list %}
+                    {% set d = m.state | float(999999999) %}
+                    {% set u = state_attr(m.entity_id, 'unit_of_measurement') or 'm' %}
+                    {% set dm = d * 1000 if u == 'km' else d %}
+                    {% if dm < ns.best_m %}
+                      {% set ns.best_m = dm %}
+                      {% set ns.label = (state_attr(m.entity_id, 'keyword') or '') ~ ' ' ~ (state_attr(m.entity_id, 'municipality') or m.name) %}
+                    {% endif %}
+                  {% endfor %}
+                  {% if ns.label %}Nächster Einsatz · {{ ns.label | trim }}{% else %}Nächster Einsatz · kein Marker aktiv{% endif %}
+                icon: mdi:map-marker-radius
+                icon_color: >-
+                  {% set markers = states.geo_location
+                     | selectattr('attributes.source', 'defined')
+                     | selectattr('attributes.source', 'eq', 'fire_department')
+                     | rejectattr('state', 'in', ['unknown', 'unavailable'])
+                     | list %}
+                  {{ 'teal' if markers else 'green' }}
+                multiline_secondary: true
+                tap_action:
+                  action: none
+                card_mod:
+                  style: |
+                    ha-card {
+                      --mush-icon-size: 42px;
+                      border-radius: 12px;
+                      border: 1px solid rgba(148, 163, 184, 0.18);
+                      border-top: 3px solid #0d9488;
+                    }
+
+      # -----------------------------------------------------------------------
+      # 3) LIVE SITUATION MAP (Always visible: Left 2 columns on desktop)
+      # -----------------------------------------------------------------------
+      - type: grid
+        column_span: 2
+        cards:
+          - type: map
+            title: Live-Einsatzkarte
+            grid_options:
+              columns: full
+            aspect_ratio: '68%'
+            default_zoom: 8
+            auto_fit: true
+            theme_mode: auto
+            cluster: true
+            hours_to_show: 0
+            geo_location_sources:
+              - source: fire_department
+                label_mode: name
+            card_mod:
+              style: |
+                ha-card {
+                  border-radius: 12px;
+                  border: 1px solid rgba(148, 163, 184, 0.18);
+                  overflow: hidden;
+                }
+
+      # -----------------------------------------------------------------------
+      # 4A) STANDARD-ONLY COMPACT FEED (Right 2 columns in Standard mode)
+      #     Replaced by richer Tactical Analytics & Full Tables in Mid/Expert
+      # -----------------------------------------------------------------------
+      - type: grid
+        column_span: 2
+        visibility:
+          - condition: state
+            entity: input_select.fire_department_view_mode
+            state_not: Mid
+          - condition: state
+            entity: input_select.fire_department_view_mode
+            state_not: Expert
+        cards:
+          - type: custom:auto-entities
+            show_empty: true
+            grid_options:
+              columns: full
+            card:
+              type: custom:flex-table-card
+              title: Aktuelle Einsätze (Kurzübersicht)
+              max_rows: 8
+              columns:
+                - name: Alarm
+                  data: incidents
+                  modify: >-
+                    (function () { var k = x.keyword || (x.category ? x.category.toUpperCase().slice(0,4) : '?'); var c = x.color || '#64748b'; return '<span style="display:inline-block;min-width:3em;text-align:center;padding:2px 6px;border-radius:6px;color:#fff;font-weight:700;font-size:.82em;background:' + c + '">' + k + '</span>'; })()
+                  id: alarm
+                - name: Gemeinde
+                  data: incidents
+                  modify: >-
+                    '<b>' + (x.municipality || '-') + '</b>' + (x.district ? '<br><span style="opacity:.7;font-size:.82em">' + x.district + '</span>' : '')
+                  id: gemeinde
+                - name: Einsatzart
+                  data: incidents
+                  modify: x.type || '-'
+                  id: art
+                - name: Seit
+                  data: incidents
+                  modify: x.age || x.time || x.date || ''
+                  id: seit
+                  align: right
+              card_mod:
+                style: |
+                  ha-card {
+                    border-radius: 12px;
+                    border: 1px solid rgba(148, 163, 184, 0.18);
+                  }
+            filter:
+              include:
+                - attributes:
+                    source_kind: active_operations
+
+          # Quick Category Summary Bar (Standard mode)
+          - type: markdown
+            title: Einsatzverteilung (Live)
+            grid_options:
+              columns: full
+            content: |-
+              {% set meta = {'fire': ('Brand', '#dc2626'), 'technical': ('Technik', '#2563eb'), 'hazardous': ('Gefahrgut', '#16a34a'), 'exercise': ('Übung', '#64748b'), 'special': ('Sonder', '#7c3aed'), 'other': ('Sonstiges', '#0891b2')} %}
+              {% set ns = namespace(counts={}) %}
+              {% for s in states.sensor | selectattr('attributes.source_kind', 'defined') | selectattr('attributes.source_kind', 'eq', 'active_operations') | list %}
+                {% for k, v in (state_attr(s.entity_id, 'by_category') or {}).items() %}
+                  {% set _ = ns.counts.update({k: ns.counts.get(k, 0) + v}) %}
+                {% endfor %}
+              {% endfor %}
+              {% set total = ns.counts.values() | sum %}
+              {% if total > 0 %}
+              <div style="display:flex;height:12px;border-radius:999px;overflow:hidden;gap:2px;margin-bottom:10px">
+                {% for k, v in ns.counts.items() | sort(attribute='1', reverse=true) %}
+                <div style="width:{{ (100 * v / total) | round(1) }}%;background:{{ meta[k][1] if k in meta else '#64748b' }}" title="{{ meta[k][0] if k in meta else k }}: {{ v }}"></div>
+                {% endfor %}
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px">
+                {% for k, v in ns.counts.items() | sort(attribute='1', reverse=true) %}
+                <span style="display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:.82em;background:rgba(148,163,184,0.14)">
+                  <span style="width:8px;height:8px;border-radius:50%;background:{{ meta[k][1] if k in meta else '#64748b' }}"></span>
+                  <b>{{ meta[k][0] if k in meta else k }}</b> {{ v }}
+                </span>
+                {% endfor %}
+              </div>
+              {% else %}
+              <div style="opacity:.7">Derzeit keine aktiven Einsätze gemeldet.</div>
+              {% endif %}
+            card_mod:
+              style: |
+                ha-card {
+                  border-radius: 12px;
+                  border: 1px solid rgba(148, 163, 184, 0.18);
+                }
+
+      # -----------------------------------------------------------------------
+      # 4B) MID + EXPERT: TACTICAL BREAKDOWN PANEL (Right 2 cols next to map)
+      # -----------------------------------------------------------------------
+      - type: grid
+        column_span: 2
+        visibility:
+          - condition: or
+            conditions:
+              - condition: state
+                entity: input_select.fire_department_view_mode
+                state: Mid
+              - condition: state
+                entity: input_select.fire_department_view_mode
+                state: Expert
+        cards:
+          # Category & Severity Matrix
+          - type: markdown
+            title: Taktische Lage · Einsatzart & Priorität
+            grid_options:
+              columns: full
+            content: |-
+              {% set meta = {'fire': ('Brand', '#dc2626'), 'technical': ('Technik', '#2563eb'), 'hazardous': ('Gefahrgut', '#16a34a'), 'exercise': ('Übung', '#64748b'), 'special': ('Sonder', '#7c3aed'), 'other': ('Sonstiges', '#0891b2')} %}
+              {% set sev_meta = [('high', 'Hoch', '#dc2626'), ('medium', 'Mittel', '#f59e0b'), ('low', 'Gering', '#2563eb'), ('info', 'Info / Übung', '#64748b')] %}
+              {% set ns = namespace(cat={}, sev={'high':0,'medium':0,'low':0,'info':0}, kw={}) %}
+              {% for s in states.sensor | selectattr('attributes.source_kind', 'defined') | selectattr('attributes.source_kind', 'eq', 'active_operations') | list %}
+                {% for k, v in (state_attr(s.entity_id, 'by_category') or {}).items() %}
+                  {% set _ = ns.cat.update({k: ns.cat.get(k, 0) + v}) %}
+                {% endfor %}
+                {% for k, v in (state_attr(s.entity_id, 'by_keyword') or {}).items() %}
+                  {% set _ = ns.kw.update({k: ns.kw.get(k, 0) + v}) %}
+                {% endfor %}
+                {% for inc in state_attr(s.entity_id, 'incidents') or [] %}
+                  {% set sv = inc.severity or 'low' %}
+                  {% set _ = ns.sev.update({sv: ns.sev.get(sv, 0) + 1}) %}
+                {% endfor %}
+              {% endfor %}
+              {% set total = ns.cat.values() | sum %}
+              <div style="font-size:.73em;font-weight:700;letter-spacing:.06em;text-transform:uppercase;opacity:.65;margin-bottom:6px">Dringlichkeitsstufen (Live)</div>
+              <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:14px">
+                {% for key, lbl, col in sev_meta %}
+                <div style="background:rgba(148,163,184,0.10);border-top:3px solid {{ col }};border-radius:8px;padding:6px 8px;text-align:center">
+                  <div style="font-size:1.25em;font-weight:800;font-variant-numeric:tabular-nums">{{ ns.sev.get(key, 0) }}</div>
+                  <div style="font-size:.72em;opacity:.75">{{ lbl }}</div>
+                </div>
+                {% endfor %}
+              </div>
+              <div style="font-size:.73em;font-weight:700;letter-spacing:.06em;text-transform:uppercase;opacity:.65;margin-bottom:6px">Kategorien</div>
+              {% if total > 0 %}
+                {% for key, count in ns.cat.items() | sort(attribute='1', reverse=true) %}
+                {% set lbl = meta[key][0] if key in meta else key %}
+                {% set col = meta[key][1] if key in meta else '#64748b' %}
+                {% set pct = (100 * count / total) | round(0) | int %}
+                <div style="display:flex;align-items:center;gap:10px;margin:6px 0">
+                  <div style="flex:0 0 6.5em;font-weight:600;font-size:.9em">{{ lbl }}</div>
+                  <div style="flex:1 1 auto;background:rgba(148,163,184,0.20);border-radius:999px;height:10px;overflow:hidden">
+                    <div style="height:10px;width:{{ pct }}%;background:{{ col }};border-radius:999px"></div>
+                  </div>
+                  <div style="flex:0 0 4.5em;text-align:right;font-variant-numeric:tabular-nums;font-size:.85em"><b>{{ count }}</b> <span style="opacity:.65">({{ pct }}%)</span></div>
+                </div>
+                {% endfor %}
+              {% else %}
+                <div style="opacity:.7;margin-bottom:8px">Keine laufenden Einsätze.</div>
+              {% endif %}
+              {% if ns.kw %}
+              <div style="font-size:.73em;font-weight:700;letter-spacing:.06em;text-transform:uppercase;opacity:.65;margin:12px 0 6px 0">Top Alarmstichwörter</div>
+              <div style="display:flex;flex-wrap:wrap;gap:5px">
+                {% for kw, cnt in (ns.kw.items() | sort(attribute='1', reverse=true))[:10] %}
+                <span style="display:inline-block;padding:2px 8px;border-radius:6px;font-size:.8em;font-weight:600;background:rgba(148,163,184,0.16);font-variant-numeric:tabular-nums">{{ kw }} · {{ cnt }}</span>
+                {% endfor %}
+              </div>
+              {% endif %}
+            card_mod:
+              style: |
+                ha-card {
+                  border-radius: 12px;
+                  border: 1px solid rgba(148, 163, 184, 0.18);
+                }
+
+          # Regional & District Hotspots
+          - type: markdown
+            title: Bundesländer & Bezirks-Hotspots
+            grid_options:
+              columns: full
+            content: |-
+              {% set reg_names = {'lower_austria': 'Niederösterreich (WASTL)', 'upper_austria': 'Oberösterreich (LFV)', 'styria': 'Steiermark (LFV)', 'custom': 'Benutzerdefiniert'} %}
+              {% set ns = namespace(regions={}, dist={}) %}
+              {% for s in states.sensor | selectattr('attributes.source_kind', 'defined') | list %}
+                {% set r = state_attr(s.entity_id, 'source_region') or 'custom' %}
+                {% set k = state_attr(s.entity_id, 'source_kind') %}
+                {% set cur = ns.regions.get(r, {'active': 0, 'units': 0, 'hist': 0}) %}
+                {% set val = s.state | int(0) if s.state not in ['unknown', 'unavailable'] else 0 %}
+                {% if k == 'active_operations' %}
+                  {% set _ = cur.update({'active': cur['active'] + val}) %}
+                  {% for dk, dv in (state_attr(s.entity_id, 'by_district') or {}).items() %}
+                    {% set _ = ns.dist.update({dk: ns.dist.get(dk, 0) + dv}) %}
+                  {% endfor %}
+                {% elif k == 'deployed_fire_brigade' %}
+                  {% set _ = cur.update({'units': cur['units'] + val}) %}
+                {% elif k == 'completed_missions' %}
+                  {% set _ = cur.update({'hist': cur['hist'] + val}) %}
+                {% endif %}
+                {% set _ = ns.regions.update({r: cur}) %}
+              {% endfor %}
+              <table width="100%" style="border-collapse:collapse;font-size:.88em;font-variant-numeric:tabular-nums">
+                <tr style="border-bottom:1px solid rgba(148,163,184,0.25);opacity:.7;font-size:.82em;text-transform:uppercase">
+                  <th align="left" style="padding:4px 0">Bundesland</th>
+                  <th align="right" style="padding:4px 6px">Aktiv</th>
+                  <th align="right" style="padding:4px 6px">FF</th>
+                  <th align="right" style="padding:4px 0">24 h</th>
+                </tr>
+                {% for r, vals in ns.regions.items() %}
+                <tr style="border-bottom:1px solid rgba(148,163,184,0.12)">
+                  <td style="padding:6px 0;font-weight:600">{{ reg_names.get(r, r) }}</td>
+                  <td align="right" style="padding:6px 6px;font-weight:700;color:{{ '#dc2626' if vals['active'] > 0 else 'inherit' }}">{{ vals['active'] }}</td>
+                  <td align="right" style="padding:6px 6px;color:{{ '#d97706' if vals['units'] > 0 else 'inherit' }}">{{ vals['units'] }}</td>
+                  <td align="right" style="padding:6px 0;opacity:.85">{{ vals['hist'] }}</td>
+                </tr>
+                {% endfor %}
+              </table>
+              {% if ns.dist %}
+              {% set dmax = (ns.dist.values() | max) %}
+              <div style="font-size:.73em;font-weight:700;letter-spacing:.06em;text-transform:uppercase;opacity:.65;margin:12px 0 6px 0">Aktive Bezirke (Top 6)</div>
+              {% for dk, dv in (ns.dist.items() | sort(attribute='1', reverse=true))[:6] %}
+              <div style="display:flex;align-items:center;gap:8px;margin:4px 0;font-size:.86em">
+                <div style="flex:0 0 9em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600">{{ dk }}</div>
+                <div style="flex:1 1 auto;background:rgba(148,163,184,0.20);border-radius:999px;height:8px;overflow:hidden">
+                  <div style="height:8px;width:{{ (100 * dv / dmax) | round(0) }}%;background:#2563eb;border-radius:999px"></div>
+                </div>
+                <div style="flex:0 0 2em;text-align:right;font-weight:700;font-variant-numeric:tabular-nums">{{ dv }}</div>
+              </div>
+              {% endfor %}
+              {% else %}
+              <div style="margin-top:8px;opacity:.65;font-size:.82em">Hinweis: Bezirksdaten werden aktuell für OÖ &amp; Steiermark direkt von der Quelle geliefert.</div>
+              {% endif %}
+            card_mod:
+              style: |
+                ha-card {
+                  border-radius: 12px;
+                  border: 1px solid rgba(148, 163, 184, 0.18);
+                }
+
+      # -----------------------------------------------------------------------
+      # 5) MID + EXPERT: FULL RUNNING MISSIONS TABLE (Full-Width 4 Columns)
+      # -----------------------------------------------------------------------
+      - type: grid
+        column_span: 4
+        visibility:
+          - condition: or
+            conditions:
+              - condition: state
+                entity: input_select.fire_department_view_mode
+                state: Mid
+              - condition: state
+                entity: input_select.fire_department_view_mode
+                state: Expert
+        cards:
+          - type: custom:auto-entities
+            show_empty: true
+            grid_options:
+              columns: full
+            card:
+              type: custom:flex-table-card
+              title: Laufende Einsätze · Vollansicht
+              enable_search: true
+              display_footer: true
+              columns:
+                - name: Alarm
+                  data: incidents
+                  modify: >-
+                    (function () { var k = x.keyword || (x.category ? x.category.toUpperCase().slice(0,4) : '?'); var c = x.color || '#64748b'; return '<span style="display:inline-block;min-width:3.2em;text-align:center;padding:2px 7px;border-radius:6px;color:#fff;font-weight:700;font-size:.82em;background:' + c + '">' + k + '</span>'; })()
+                  id: alarm
+                - name: Priorität
+                  data: incidents
+                  modify: >-
+                    (function () { var m = {high:['HOCH','#dc2626'], medium:['MITTEL','#d97706'], low:['GERING','#2563eb'], info:['INFO','#64748b']}; var v = m[x.severity] || ['—','#64748b']; return '<span style="font-size:.76em;font-weight:700;color:' + v[1] + '">' + v[0] + '</span>'; })()
+                  id: sev
+                - name: Land
+                  data: incidents
+                  modify: >-
+                    (function () { var r = (x.source || '').split('_')[0]; var m = {noe:'NÖ', ooe:'OÖ', stmk:'ST'}; return '<span style="font-weight:700;opacity:.85">' + (m[r] || 'EXT') + '</span>'; })()
+                  id: land
+                - name: Gemeinde / Bezirk
+                  data: incidents
+                  modify: >-
+                    '<b>' + (x.municipality || '-') + '</b>' + (x.district ? ' <span style="opacity:.7">(' + x.district + ')</span>' : (x.district_code ? ' <span style="opacity:.7">(' + x.district_code + ')</span>' : '')) + (x.address ? '<br><span style="opacity:.68;font-size:.82em">' + x.address + '</span>' : '')
+                  id: gemeinde
+                - name: Einsatzart
+                  data: incidents
+                  modify: >-
+                    (x.type || '-') + (x.sub_type ? '<br><span style="opacity:.68;font-size:.82em">' + x.sub_type + '</span>' : '') + (x.mission_number ? ' <span style="opacity:.55;font-size:.78em">#' + x.mission_number + '</span>' : '')
+                  id: art
+                - name: Leitstelle
+                  data: incidents
+                  modify: x.station || '—'
+                  id: station
+                - name: Seit / Zeit
+                  data: incidents
+                  modify: x.age || x.time || x.date || ''
+                  id: seit
+                  footer_type: count
+                - name: FF
+                  data: incidents
+                  modify: "x.unit_count ? ('<b>' + x.unit_count + '</b>') : '—'"
+                  id: einheiten
+                  align: right
+              card_mod:
+                style: |
+                  ha-card {
+                    border-radius: 12px;
+                    border: 1px solid rgba(148, 163, 184, 0.18);
+                  }
+            filter:
+              include:
+                - attributes:
+                    source_kind: active_operations
+
+      # -----------------------------------------------------------------------
+      # 5B) MID + EXPERT: WASTL 24-DISTRICT ALERT STAGE MATRIX (Full-Width 4 Cols)
+      # -----------------------------------------------------------------------
+      - type: grid
+        column_span: 4
+        visibility:
+          - condition: or
+            conditions:
+              - condition: state
+                entity: input_select.fire_department_view_mode
+                state: Mid
+              - condition: state
+                entity: input_select.fire_department_view_mode
+                state: Expert
+        cards:
+          - type: markdown
+            title: Bezirks-Warnstufen · WASTL Live-Matrix (NÖ)
+            grid_options:
+              columns: full
+            content: |-
+              {% set ds = states.sensor
+                 | selectattr('attributes.source_kind', 'defined')
+                 | selectattr('attributes.source_kind', 'eq', 'district_status')
+                 | list %}
+              {% if ds %}
+                {% set s = ds | first %}
+                {% set districts = state_attr(s.entity_id, 'districts') or [] %}
+                {% set offline = state_attr(s.entity_id, 'offline_centers') or [] %}
+                {% set by_stage = state_attr(s.entity_id, 'by_stage') or {} %}
+                <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;font-size:.82em">
+                  <div style="display:flex;gap:6px;flex-wrap:wrap">
+                    <span style="padding:2px 8px;border-radius:999px;background:rgba(22,163,74,0.16);color:#16a34a;font-weight:700">Normal: {{ by_stage.get('0', 0) }}</span>
+                    <span style="padding:2px 8px;border-radius:999px;background:rgba(245,158,11,0.16);color:#d97706;font-weight:700">Stufe 1: {{ by_stage.get('1', 0) }}</span>
+                    <span style="padding:2px 8px;border-radius:999px;background:rgba(234,88,12,0.16);color:#ea580c;font-weight:700">Stufe 2: {{ by_stage.get('2', 0) }}</span>
+                    <span style="padding:2px 8px;border-radius:999px;background:rgba(220,38,38,0.16);color:#dc2626;font-weight:700">Stufe 3: {{ by_stage.get('3', 0) }}</span>
+                  </div>
+                  <div style="opacity:.75;font-variant-numeric:tabular-nums">
+                    Aktive Bezirke: <b>{{ state_attr(s.entity_id, 'active_districts') or 0 }}</b> / {{ districts | length }}
+                  </div>
+                </div>
+                {% if offline %}
+                <div style="margin-bottom:8px;padding:5px 8px;border-radius:6px;background:rgba(220,38,38,0.12);color:#dc2626;font-size:.82em;font-weight:600">
+                  ⚠ Leitstelle Offline / Störung: {{ offline | join(', ') }}
+                </div>
+                {% endif %}
+                <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:6px">
+                  {% for d in districts %}
+                    {% set st = d.alert_stage | int(0) %}
+                    {% set col = d.color or '#16a34a' %}
+                    {% set bg = 'rgba(220,38,38,0.14)' if st >= 3 else ('rgba(234,88,12,0.14)' if st == 2 else ('rgba(245,158,11,0.13)' if st == 1 else 'rgba(148,163,184,0.08)')) %}
+                  <div style="background:{{ bg }};border-left:4px solid {{ col }};border-radius:7px;padding:5px 8px;font-size:.8em">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:4px">
+                      <span style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ d.district or d.name }}</span>
+                      <span style="font-size:.8em;font-weight:800;color:{{ col }}">{{ 'S' ~ st if st > 0 else 'OK' }}</span>
+                    </div>
+                    <div style="opacity:.75;font-size:.88em;margin-top:2px;font-variant-numeric:tabular-nums">
+                      E: <b>{{ d.active_operations }}</b> · FF: <b>{{ d.deployed_brigades }}</b>{% if d.online == false %} · <span style="color:#dc2626">OFF</span>{% endif %}
+                    </div>
+                  </div>
+                  {% endfor %}
+                </div>
+              {% else %}
+                <div style="opacity:.7;font-size:.85em">Kein Bezirks-Alarmstatus-Sensor (<code>district_status</code>) aktiv — in Niederösterreich über <code>noe_districts</code> automatisch verfügbar.</div>
+              {% endif %}
+            card_mod:
+              style: |
+                ha-card {
+                  border-radius: 12px;
+                  border: 1px solid rgba(148, 163, 184, 0.18);
+                  border-top: 3px solid #ea580c;
+                }
+
+      # -----------------------------------------------------------------------
+      # 6) MID + EXPERT: DEPLOYED BRIGADES + 24H TREND (2 + 2 Columns)
+      # -----------------------------------------------------------------------
+      - type: grid
+        column_span: 2
+        visibility:
+          - condition: or
+            conditions:
+              - condition: state
+                entity: input_select.fire_department_view_mode
+                state: Mid
+              - condition: state
+                entity: input_select.fire_department_view_mode
+                state: Expert
+        cards:
+          - type: custom:auto-entities
+            show_empty: true
+            grid_options:
+              columns: full
+            card:
+              type: custom:flex-table-card
+              title: Feuerwehren im Einsatz
+              enable_search: true
+              display_footer: true
+              columns:
+                - name: Alarm
+                  data: incidents
+                  modify: >-
+                    (function () { var k = x.keyword || '?'; var c = x.color || '#64748b'; return '<span style="display:inline-block;min-width:2.8em;text-align:center;padding:2px 6px;border-radius:6px;color:#fff;font-weight:700;font-size:.82em;background:' + c + '">' + k + '</span>'; })()
+                  id: alarm
+                - name: Feuerwehr
+                  data: incidents
+                  modify: >-
+                    '<b>' + (x.brigade || x.municipality || '-') + '</b>' + (x.brigade_code ? ' <span style="opacity:.65;font-size:.85em">#' + x.brigade_code + '</span>' : '')
+                  id: feuerwehr
+                - name: Einsatzart
+                  data: incidents
+                  modify: x.type || '-'
+                  id: art
+                - name: Seit
+                  data: incidents
+                  modify: x.age || x.time || ''
+                  id: seit
+                  footer_type: count
+                  align: right
+              card_mod:
+                style: |
+                  ha-card {
+                    border-radius: 12px;
+                    border: 1px solid rgba(148, 163, 184, 0.18);
+                  }
+            filter:
+              include:
+                - attributes:
+                    source_kind: deployed_fire_brigade
+
+      - type: grid
+        column_span: 2
+        visibility:
+          - condition: or
+            conditions:
+              - condition: state
+                entity: input_select.fire_department_view_mode
+                state: Mid
+              - condition: state
+                entity: input_select.fire_department_view_mode
+                state: Expert
+        cards:
+          - type: custom:auto-entities
+            grid_options:
+              columns: full
+            card:
+              type: history-graph
+              title: Einsatzverlauf (24 Stunden)
+              hours_to_show: 24
+              refresh_interval: 0
+              card_mod:
+                style: |
+                  ha-card {
+                    border-radius: 12px;
+                    border: 1px solid rgba(148, 163, 184, 0.18);
+                  }
+            filter:
+              include:
+                - attributes:
+                    source_kind: active_operations
+                - attributes:
+                    source_kind: deployed_fire_brigade
+                - attributes:
+                    source_kind: completed_missions
+
+      # =======================================================================
+      # EXPERT MODE EXCLUSIVE SECTIONS
+      # =======================================================================
+
+      # -----------------------------------------------------------------------
+      # 7) EXPERT: PROXIMITY RADAR + PRIORITY/MULTI-UNIT WATCHLIST (2 + 2 Cols)
+      # -----------------------------------------------------------------------
+      - type: grid
+        column_span: 2
+        visibility:
+          - condition: state
+            entity: input_select.fire_department_view_mode
+            state: Expert
+        cards:
+          - type: markdown
+            title: Experten-Radar · Distanz & Koordinaten
+            grid_options:
+              columns: full
+            content: |-
+              {% set markers = states.geo_location
+                 | selectattr('attributes.source', 'defined')
+                 | selectattr('attributes.source', 'eq', 'fire_department')
+                 | rejectattr('state', 'in', ['unknown', 'unavailable'])
+                 | list %}
+              {% if markers %}
+                {% set ns = namespace(items=[]) %}
+                {% for m in markers %}
+                  {% set d = m.state | float(999999) %}
+                  {% set u = state_attr(m.entity_id, 'unit_of_measurement') or 'm' %}
+                  {% set dm = d * 1000 if u == 'km' else d %}
+                  {% set ns.items = ns.items + [{'dm': dm, 'e': m}] %}
+                {% endfor %}
+                <table width="100%" style="border-collapse:collapse;font-size:.84em;font-variant-numeric:tabular-nums">
+                  <tr style="border-bottom:1px solid rgba(148,163,184,0.28);opacity:.7;font-size:.82em;text-transform:uppercase">
+                    <th align="left" style="padding:4px 0">Distanz</th>
+                    <th align="left" style="padding:4px 4px">Alarm</th>
+                    <th align="left" style="padding:4px 4px">Ort</th>
+                    <th align="right" style="padding:4px 0">Karte</th>
+                  </tr>
+                  {% for item in (ns.items | sort(attribute='dm'))[:12] %}
+                    {% set m = item.e %}
+                    {% set lat = state_attr(m.entity_id, 'latitude') %}
+                    {% set lon = state_attr(m.entity_id, 'longitude') %}
+                    {% set col = state_attr(m.entity_id, 'color') or '#64748b' %}
+                    {% set kw  = state_attr(m.entity_id, 'keyword') or (state_attr(m.entity_id, 'category') or '?') | upper %}
+                    {% set csrc = state_attr(m.entity_id, 'coordinates_source') %}
+                    {% set addr = state_attr(m.entity_id, 'address') %}
+                    {% set dist_str = (item.dm | round(0) | int ~ ' m') if item.dm < 1000 else ((item.dm / 1000) | round(1) ~ ' km') %}
+                  <tr style="border-bottom:1px solid rgba(148,163,184,0.12)">
+                    <td style="padding:5px 0;font-weight:700;color:{{ '#dc2626' if item.dm <= 10000 else ('#d97706' if item.dm <= 25000 else 'inherit') }}">{{ dist_str }}</td>
+                    <td style="padding:5px 4px">
+                      <span style="display:inline-block;background:{{ col }};color:#fff;border-radius:4px;padding:1px 5px;font-size:.82em;font-weight:700">{{ kw }}</span>
+                      {% if csrc == 'upstream' %}<span style="display:inline-block;margin-left:3px;padding:0 4px;border-radius:4px;font-size:.7em;background:rgba(22,163,74,0.18);color:#16a34a;font-weight:700">GPS</span>{% endif %}
+                    </td>
+                    <td style="padding:5px 4px"><b>{{ state_attr(m.entity_id, 'municipality') or m.name }}</b>{% if addr %} · <span style="opacity:.78;font-size:.88em">{{ addr }}</span>{% endif %}<br><span style="opacity:.72;font-size:.88em">{{ state_attr(m.entity_id, 'type') or '' }}</span></td>
+                    <td align="right" style="padding:5px 0;white-space:nowrap">
+                      {% if lat and lon %}
+                      <a href="https://www.openstreetmap.org/?mlat={{ lat }}&mlon={{ lon }}#map=14/{{ lat }}/{{ lon }}" target="_blank" style="text-decoration:none;font-weight:600">OSM ↗</a>
+                      · <a href="https://maps.google.com/?q={{ lat }},{{ lon }}" target="_blank" style="text-decoration:none;font-weight:600">Maps ↗</a>
+                      {% else %}—{% endif %}
+                    </td>
+                  </tr>
+                  {% endfor %}
+                </table>
+              {% else %}
+                <div style="opacity:.72">Keine aktiven Geo-Marker vorhanden (oder Kartenmarker in den Integrations-Optionen deaktiviert).</div>
+              {% endif %}
+            card_mod:
+              style: |
+                ha-card {
+                  border-radius: 12px;
+                  border: 1px solid rgba(148, 163, 184, 0.18);
+                  border-top: 3px solid #0d9488;
+                }
+
+      - type: grid
+        column_span: 2
+        visibility:
+          - condition: state
+            entity: input_select.fire_department_view_mode
+            state: Expert
+        cards:
+          # High-Severity & Multi-Unit Watchlist + 24h Hourly Tempo
+          - type: markdown
+            title: Schwerpunkt-Einsätze & 24h-Stundenprofil
+            grid_options:
+              columns: full
+            content: |-
+              {% set ns = namespace(watch=[], hours={}) %}
+              {% for h in range(0, 24) %}
+                {% set _ = ns.hours.update({'%02d' | format(h): 0}) %}
+              {% endfor %}
+              {% for s in states.sensor | selectattr('attributes.source_kind', 'defined') | selectattr('attributes.source_kind', 'eq', 'active_operations') | list %}
+                {% for inc in state_attr(s.entity_id, 'incidents') or [] %}
+                  {% if inc.severity == 'high' or (inc.unit_count is defined and inc.unit_count | int(0) >= 2) %}
+                    {% set ns.watch = ns.watch + [inc] %}
+                  {% endif %}
+                {% endfor %}
+              {% endfor %}
+              {% for s in states.sensor | selectattr('attributes.source_kind', 'defined') | selectattr('attributes.source_kind', 'in', ['active_operations', 'completed_missions']) | list %}
+                {% set bh = state_attr(s.entity_id, 'by_hour') %}
+                {% if bh %}
+                  {% for hh, cnt in bh.items() %}
+                    {% if hh in ns.hours %}
+                      {% set _ = ns.hours.update({hh: ns.hours[hh] + (cnt | int(0))}) %}
+                    {% endif %}
+                  {% endfor %}
+                {% else %}
+                  {% for inc in state_attr(s.entity_id, 'incidents') or [] %}
+                    {% if inc.started and inc.started | length >= 13 %}
+                      {% set hh = inc.started[11:13] %}
+                      {% if hh in ns.hours %}
+                        {% set _ = ns.hours.update({hh: ns.hours[hh] + 1}) %}
+                      {% endif %}
+                    {% endif %}
+                  {% endfor %}
+                {% endif %}
+              {% endfor %}
+              <div style="font-size:.73em;font-weight:700;letter-spacing:.06em;text-transform:uppercase;opacity:.65;margin-bottom:6px">Prioritäts- &amp; Großeinsätze (Hoch / ≥ 2 FF)</div>
+              {% if ns.watch %}
+                {% for inc in ns.watch[:6] %}
+                <div style="border-left:4px solid {{ inc.color or '#dc2626' }};padding:5px 8px;margin-bottom:6px;background:rgba(148,163,184,0.08);border-radius:0 6px 6px 0;font-size:.86em">
+                  <div style="display:flex;justify-content:space-between;gap:8px">
+                    <span><b>{{ inc.keyword or inc.category | upper }}</b> · {{ inc.municipality or '-' }}{% if inc.district %} ({{ inc.district }}){% endif %}</span>
+                    <span style="opacity:.75;font-variant-numeric:tabular-nums">{{ inc.unit_count ~ ' FF' if inc.unit_count else (inc.age or inc.time or '') }}</span>
+                  </div>
+                  <div style="opacity:.8;font-size:.9em">{{ inc.type or '-' }}</div>
+                  {% if inc.units %}
+                  <div style="opacity:.68;font-size:.82em;margin-top:2px">Einheiten: {{ inc.units | map(attribute='name') | join(', ') }}</div>
+                  {% endif %}
+                </div>
+                {% endfor %}
+              {% else %}
+                <div style="opacity:.7;font-size:.86em;margin-bottom:10px">Aktuell keine Einsätze mit Priorität „Hoch“ oder ≥ 2 Einheiten.</div>
+              {% endif %}
+              {% set hmax = ns.hours.values() | max %}
+              <div style="font-size:.73em;font-weight:700;letter-spacing:.06em;text-transform:uppercase;opacity:.65;margin:12px 0 6px 0">Einsatz-Stundenprofil (mit Zeitstempel, 00–23 Uhr)</div>
+              {% if hmax > 0 %}
+              <div style="display:flex;align-items:flex-end;gap:2px;height:64px;padding-top:6px">
+                {% for h in range(0, 24) %}
+                  {% set hh = '%02d' | format(h) %}
+                  {% set val = ns.hours[hh] %}
+                  {% set pct = (100 * val / hmax) | round(0) | int %}
+                  <div style="flex:1;display:flex;flex-direction:column;align-items:center;height:100%;justify-content:flex-end" title="{{ hh }}:00 — {{ val }} Einsätze">
+                    <div style="width:100%;min-height:{{ 3 if val > 0 else 1 }}px;height:{{ pct }}%;background:{{ '#dc2626' if pct >= 75 else ('#f59e0b' if pct >= 40 else '#3b82f6') }};border-radius:3px 3px 0 0;opacity:{{ 1 if val > 0 else 0.2 }}"></div>
+                  </div>
+                {% endfor %}
+              </div>
+              <div style="display:flex;justify-content:space-between;font-size:.7em;opacity:.6;margin-top:3px;font-variant-numeric:tabular-nums">
+                <span>00h</span><span>06h</span><span>12h</span><span>18h</span><span>23h</span>
+              </div>
+              {% else %}
+              <div style="opacity:.68;font-size:.82em">Keine absoluten Zeitstempel in den geladenen Attributen (z. B. reine Datumsquellen).</div>
+              {% endif %}
+            card_mod:
+              style: |
+                ha-card {
+                  border-radius: 12px;
+                  border: 1px solid rgba(148, 163, 184, 0.18);
+                  border-top: 3px solid #7c3aed;
+                }
+
+      # -----------------------------------------------------------------------
+      # 8) EXPERT: COMPLETE 24H MISSION HISTORY LEDGER (Full-Width 4 Columns)
+      # -----------------------------------------------------------------------
+      - type: grid
+        column_span: 4
+        visibility:
+          - condition: state
+            entity: input_select.fire_department_view_mode
+            state: Expert
+        cards:
+          - type: custom:auto-entities
+            show_empty: true
+            grid_options:
+              columns: full
+            card:
+              type: custom:flex-table-card
+              title: Einsatzprotokoll · Abgeschlossene Einsätze (24 h)
+              enable_search: true
+              display_footer: true
+              columns:
+                - name: Alarm
+                  data: incidents
+                  modify: >-
+                    (function () { var k = x.keyword || (x.category ? x.category.toUpperCase().slice(0,4) : '?'); var c = x.color || '#64748b'; return '<span style="display:inline-block;min-width:3.2em;text-align:center;padding:2px 6px;border-radius:6px;color:#fff;font-weight:700;font-size:.82em;background:' + c + '">' + k + '</span>'; })()
+                  id: alarm
+                - name: Land
+                  data: incidents
+                  modify: >-
+                    (function () { var r = (x.source || '').split('_')[0]; return {noe:'NÖ', ooe:'OÖ', stmk:'ST'}[r] || 'EXT'; })()
+                  id: land
+                - name: Gemeinde / Bezirk
+                  data: incidents
+                  modify: >-
+                    '<b>' + (x.municipality || '-') + '</b>' + (x.district ? ' (' + x.district + ')' : (x.district_code ? ' (' + x.district_code + ')' : ''))
+                  id: gemeinde
+                - name: Einsatzart
+                  data: incidents
+                  modify: x.type || '-'
+                  id: art
+                - name: Leitstelle
+                  data: incidents
+                  modify: x.station || '—'
+                  id: station
+                - name: Zeitpunkt
+                  data: incidents
+                  modify: >-
+                    (x.started ? x.started.slice(0,16).replace('T',' ') : ((x.date || '') + ' ' + (x.time || ''))).trim()
+                  id: zeit
+                  footer_type: count
+                - name: Dauer
+                  data: incidents
+                  modify: "x.duration_minutes ? (x.duration_minutes + ' min') : '—'"
+                  id: dauer
+                  align: right
+                - name: FF
+                  data: incidents
+                  modify: x.unit_count || '—'
+                  id: ff
+                  align: right
+              card_mod:
+                style: |
+                  ha-card {
+                    border-radius: 12px;
+                    border: 1px solid rgba(148, 163, 184, 0.18);
+                  }
+            filter:
+              include:
+                - attributes:
+                    source_kind: completed_missions
+
+      # -----------------------------------------------------------------------
+      # 9) EXPERT: TOP BRIGADES + SYSTEM DIAGNOSTICS TELEMETRY (2 + 2 Columns)
+      # -----------------------------------------------------------------------
+      - type: grid
+        column_span: 2
+        visibility:
+          - condition: state
+            entity: input_select.fire_department_view_mode
+            state: Expert
+        cards:
+          - type: markdown
+            title: Meistgeforderte Feuerwehren & Leitstellen (24 h + Live)
+            grid_options:
+              columns: full
+            content: |-
+              {% set ns = namespace(brig={}, stations={}) %}
+              {% for s in states.sensor | selectattr('attributes.source_kind', 'defined') | list %}
+                {% for b, cnt in (state_attr(s.entity_id, 'brigades') or {}).items() %}
+                  {% set _ = ns.brig.update({b: ns.brig.get(b, 0) + cnt}) %}
+                {% endfor %}
+                {% for inc in state_attr(s.entity_id, 'incidents') or [] %}
+                  {% if inc.station %}
+                    {% set _ = ns.stations.update({inc.station: ns.stations.get(inc.station, 0) + 1}) %}
+                  {% endif %}
+                {% endfor %}
+              {% endfor %}
+              <div style="font-size:.73em;font-weight:700;letter-spacing:.06em;text-transform:uppercase;opacity:.65;margin-bottom:6px">Top Feuerwehren</div>
+              {% if ns.brig %}
+                {% set bmax = ns.brig.values() | max %}
+                {% for b, cnt in (ns.brig.items() | sort(attribute='1', reverse=true))[:8] %}
+                <div style="display:flex;align-items:center;gap:8px;margin:4px 0;font-size:.85em">
+                  <div style="flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ b }}</div>
+                  <div style="flex:0 0 6em;background:rgba(148,163,184,0.20);border-radius:999px;height:7px;overflow:hidden">
+                    <div style="height:7px;width:{{ (100 * cnt / bmax) | round(0) }}%;background:#ea580c;border-radius:999px"></div>
+                  </div>
+                  <div style="flex:0 0 2em;text-align:right;font-weight:700;font-variant-numeric:tabular-nums">{{ cnt }}</div>
+                </div>
+                {% endfor %}
+              {% else %}
+                <div style="opacity:.7;font-size:.85em">Keine Feuerwehr-Zuordnungen im aktuellen Fenster.</div>
+              {% endif %}
+              {% if ns.stations %}
+              <div style="font-size:.73em;font-weight:700;letter-spacing:.06em;text-transform:uppercase;opacity:.65;margin:12px 0 6px 0">Alarmierende Leitstellen (BAZ / Alarmzentrale)</div>
+              <div style="display:flex;flex-wrap:wrap;gap:5px">
+                {% for st, cnt in (ns.stations.items() | sort(attribute='1', reverse=true))[:10] %}
+                <span style="display:inline-block;padding:2px 8px;border-radius:6px;font-size:.8em;background:rgba(37,99,235,0.14);font-variant-numeric:tabular-nums"><b>{{ st }}</b> · {{ cnt }}</span>
+                {% endfor %}
+              </div>
+              {% endif %}
+            card_mod:
+              style: |
+                ha-card {
+                  border-radius: 12px;
+                  border: 1px solid rgba(148, 163, 184, 0.18);
+                }
+
+      - type: grid
+        column_span: 2
+        visibility:
+          - condition: state
+            entity: input_select.fire_department_view_mode
+            state: Expert
+        cards:
+          - type: markdown
+            title: System-Telemetrie & Quellen-Diagnose
+            grid_options:
+              columns: full
+            content: |-
+              {% set srcs = states.sensor | selectattr('attributes.source_kind', 'defined') | list %}
+              <table width="100%" style="border-collapse:collapse;font-size:.8em;font-variant-numeric:tabular-nums">
+                <tr style="border-bottom:1px solid rgba(148,163,184,0.28);opacity:.7;text-transform:uppercase">
+                  <th align="left" style="padding:4px 0">Quelle / Parser</th>
+                  <th align="right" style="padding:4px 4px">Wert</th>
+                  <th align="center" style="padding:4px 4px">Limit</th>
+                  <th align="right" style="padding:4px 0">Status</th>
+                </tr>
+                {% for s in srcs %}
+                  {% set trunc = state_attr(s.entity_id, 'truncated') %}
+                  {% set max_i = state_attr(s.entity_id, 'max_items') %}
+                  {% set err   = state_attr(s.entity_id, 'last_error') %}
+                  {% set win   = state_attr(s.entity_id, 'source_window') or '-' %}
+                  {% set prs   = state_attr(s.entity_id, 'source_parser') or '-' %}
+                <tr style="border-bottom:1px solid rgba(148,163,184,0.12)">
+                  <td style="padding:5px 0">
+                    <b>{{ state_attr(s.entity_id, 'source_id') or s.name }}</b>
+                    <div style="opacity:.65;font-size:.9em">{{ prs }} · {{ win }}</div>
+                  </td>
+                  <td align="right" style="padding:5px 4px;font-weight:700">{{ s.state }}</td>
+                  <td align="center" style="padding:5px 4px">
+                    {% if trunc %}<span style="color:#d97706;font-weight:700" title="Attributliste gekürzt!">⚠ {{ max_i }}</span>{% else %}{{ max_i }}{% endif %}
+                  </td>
+                  <td align="right" style="padding:5px 0">
+                    {% if s.state in ['unknown', 'unavailable'] or err %}
+                    <span style="color:#dc2626;font-weight:700">FEHLER</span>
+                    {% else %}
+                    <span style="color:#16a34a;font-weight:700">OK</span>
+                    {% endif %}
+                  </td>
+                </tr>
+                {% endfor %}
+              </table>
+              {% set first_s = srcs | first if srcs else None %}
+              {% if first_s %}
+                {% set legend = state_attr(first_s.entity_id, 'color_legend') or {} %}
+                {% set flt = state_attr(first_s.entity_id, 'filter_categories') or [] %}
+                <div style="margin-top:10px;font-size:.82em">
+                  <span style="opacity:.7">Farbschema:</span> <b>{{ state_attr(first_s.entity_id, 'color_scheme') }}</b>
+                  {% if flt %} · <span style="opacity:.7">Filter:</span> <b>{{ flt | join(', ') }}</b>{% endif %}
+                </div>
+                {% if legend %}
+                <div style="margin-top:6px">
+                  {% for name, col in legend.items() %}
+                  <span style="display:inline-block;background:{{ col }};color:#fff;border-radius:4px;padding:1px 7px;margin:0 4px 4px 0;font-size:.78em;font-weight:600">{{ name }}</span>
+                  {% endfor %}
+                </div>
+                {% endif %}
+              {% endif %}
+              {% set errs = srcs | map(attribute='attributes.last_error') | reject('none') | unique | list %}
+              {% if errs %}
+              <div style="margin-top:8px;padding:6px 8px;border-radius:6px;background:rgba(220,38,38,0.12);color:#dc2626;font-size:.8em">
+                <b>Letzte Fehlermeldung:</b> {{ errs | join(' | ') }}
+              </div>
+              {% endif %}
+            card_mod:
+              style: |
+                ha-card {
+                  border-radius: 12px;
+                  border: 1px solid rgba(148, 163, 184, 0.18);
+                }
+
+      # -----------------------------------------------------------------------
+      # 10) EXPERT: OFFICIAL CONTROL CENTER SOURCE MAPS (2 + 2 Columns)
+      # -----------------------------------------------------------------------
+      - type: grid
+        column_span: 2
+        visibility:
+          - condition: state
+            entity: input_select.fire_department_view_mode
+            state: Expert
+        cards:
+          - type: iframe
+            title: Offizielle WASTL Lagekarte (NÖ)
+            grid_options:
+              columns: full
+            url: https://www.feuerwehr-krems.at/CodePages/Wastl/wastlmain/ShowOverview.asp
+            aspect_ratio: '72%'
+            card_mod:
+              style: |
+                ha-card {
+                  border-radius: 12px;
+                  border: 1px solid rgba(148, 163, 184, 0.18);
+                  overflow: hidden;
+                }
+
+      - type: grid
+        column_span: 2
+        visibility:
+          - condition: state
+            entity: input_select.fire_department_view_mode
+            state: Expert
+        cards:
+          - type: iframe
+            title: Offizielle Einsatzkarte LFV OÖ
+            grid_options:
+              columns: full
+            url: https://einsaetze.ooelfv.at/einsatzkarte
+            aspect_ratio: '72%'
+            card_mod:
+              style: |
+                ha-card {
+                  border-radius: 12px;
+                  border: 1px solid rgba(148, 163, 184, 0.18);
+                  overflow: hidden;
+                }

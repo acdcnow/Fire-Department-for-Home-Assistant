@@ -41,9 +41,13 @@ brigade / brigade_code      set on ``deployed_fire_brigade`` rows
 from __future__ import annotations
 
 import csv
+import email.utils
 import hashlib
 import io
+import json
+import math
 import re
+import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone, tzinfo
 from html.parser import HTMLParser
 from zoneinfo import ZoneInfo
@@ -118,6 +122,114 @@ COLOR_SCHEMES: dict[str, dict[str, str]] = {
 #: ÖO. LFV uses a traffic light: red = fire, yellow = people in danger, blue = technical
 SOURCE_COLOR_CATEGORY = {"red": CAT_FIRE, "yellow": CAT_TECHNICAL, "blue": CAT_TECHNICAL, "green": CAT_OTHER}
 SOURCE_COLOR_SEVERITY = {"red": "high", "yellow": "medium", "blue": "low", "green": "low"}
+
+SEVERITY_RANK = {"none": 0, "info": 1, "low": 2, "medium": 3, "high": 4}
+
+#: Official Lower Austria (WASTL) district codes -> district names
+NOE_DISTRICTS: dict[str, str] = {
+    "01": "Amstetten",
+    "02": "Baden",
+    "03": "Bruck/Leitha",
+    "04": "Gänserndorf",
+    "05": "Gmünd",
+    "061": "Klosterneuburg",
+    "062": "Purkersdorf",
+    "063": "Schwechat",
+    "07": "Hollabrunn",
+    "08": "Horn",
+    "09": "Korneuburg",
+    "10": "Krems/Donau",
+    "11": "Lilienfeld",
+    "12": "Melk",
+    "13": "Mistelbach",
+    "14": "Mödling",
+    "15": "Neunkirchen",
+    "17": "St. Pölten",
+    "18": "Scheibbs",
+    "19": "Tulln",
+    "20": "Waidhofen/Thaya",
+    "21": "Wr. Neustadt",
+    "22": "Zwettl",
+}
+
+#: Station/BAZ name fragments -> official WASTL district code
+_NOE_STATION_ALIASES: dict[str, str] = {
+    "amstetten": "01",
+    "baden": "02",
+    "bruck": "03",
+    "gänserndorf": "04",
+    "gaenserndorf": "04",
+    "gmünd": "05",
+    "gmuend": "05",
+    "klosterneuburg": "061",
+    "purkersdorf": "062",
+    "schwechat": "063",
+    "hollabrunn": "07",
+    "horn": "08",
+    "stockerau": "09",
+    "korneuburg": "09",
+    "krems": "10",
+    "lilienfeld": "11",
+    "melk": "12",
+    "mistelbach": "13",
+    "mödling": "14",
+    "moedling": "14",
+    "neunkirchen": "15",
+    "st. pölten": "17",
+    "st. poelten": "17",
+    "scheibbs": "18",
+    "tulln": "19",
+    "waidhofen": "20",
+    "wr. neustadt": "21",
+    "wiener neustadt": "21",
+    "zwettl": "22",
+}
+
+#: Styria (LFV Steiermark) dgroup / BFV codes -> full district names
+STMK_DISTRICTS: dict[str, str] = {
+    "BM": "Bruck an der Mur",
+    "DL": "Deutschlandsberg",
+    "FB": "Feldbach",
+    "FF": "Fürstenfeld",
+    "G": "Graz",
+    "GU": "Graz-Umgebung",
+    "HB": "Hartberg",
+    "HF": "Hartberg-Fürstenfeld",
+    "JU": "Judenburg",
+    "KF": "Knittelfeld",
+    "LB": "Leibnitz",
+    "LE": "Leoben",
+    "LI": "Liezen",
+    "MT": "Murtal",
+    "MU": "Murau",
+    "MZ": "Mürzzuschlag",
+    "RA": "Radkersburg",
+    "SO": "Südoststeiermark",
+    "VO": "Voitsberg",
+    "WZ": "Weiz",
+}
+
+WASTL_STAGE_COLORS: dict[int, str] = {
+    0: "#16a34a",
+    1: "#f59e0b",
+    2: "#ea580c",
+    3: "#dc2626",
+}
+
+WASTL_STAGE_LABELS: dict[int, str] = {
+    0: "Normal",
+    1: "Stufe 1",
+    2: "Stufe 2",
+    3: "Stufe 3",
+}
+
+OOE_ART_SOURCE_COLOR: dict[str, str] = {
+    "BRAND": "red",
+    "PERSON": "yellow",
+    "TEE": "blue",
+    "UNWETTER": "blue",
+    "SELBST": "green",
+}
 
 _KEYWORD_RE = re.compile(r"^\s*([A-Za-z]{1,4})([0-9]{1,2})([A-Za-z]?)\b")
 _WASTL_TS_RE = re.compile(r"(\d{2})\.(\d{2})\.(\d{4})(?:\s+(\d{2}):(\d{2})(?::(\d{2}))?)?")
@@ -326,6 +438,68 @@ def _ooe_moment(text: str, now: datetime) -> str | None:
     return moment.isoformat()
 
 
+def noe_district_from_brigade_code(code: str | None) -> tuple[str | None, str | None]:
+    """Resolve ``(district_name, district_code)`` from a 6-digit NÖ brigade code."""
+    if not code:
+        return None, None
+    digits = re.sub(r"\D", "", str(code))
+    if len(digits) >= 3 and digits[:3] in NOE_DISTRICTS:
+        key = digits[:3]
+        return NOE_DISTRICTS[key], key
+    if len(digits) >= 2 and digits[:2] in NOE_DISTRICTS:
+        key = digits[:2]
+        return NOE_DISTRICTS[key], key
+    return None, None
+
+
+def noe_district_from_station(station: str | None) -> tuple[str | None, str | None]:
+    """Resolve ``(district_name, district_code)`` from a WASTL BAZ/AAZ station label."""
+    if not station:
+        return None, None
+    lowered = clean_text(station).lower()
+    for alias, code in _NOE_STATION_ALIASES.items():
+        if alias in lowered:
+            return NOE_DISTRICTS[code], code
+    return None, None
+
+
+def compass_bearing(lat1: float, lon1: float, lat2: float, lon2: float) -> str:
+    """8-point German compass bearing from point 1 (home) to point 2 (incident)."""
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    d_lon = math.radians(lon2 - lon1)
+    x = math.sin(d_lon) * math.cos(phi2)
+    y = math.cos(phi1) * math.sin(phi2) - math.sin(phi1) * math.cos(phi2) * math.cos(d_lon)
+    deg = (math.degrees(math.atan2(x, y)) + 360.0) % 360.0
+    directions = ("N", "NO", "O", "SO", "S", "SW", "W", "NW")
+    return directions[int((deg + 22.5) // 45) % 8]
+
+
+def _parse_rfc2822(value: str | None) -> str | None:
+    """Parse an RFC 2822 timestamp (used by OÖ WebExt2 JSON) into Vienna ISO 8601."""
+    text = clean_text(value)
+    if not text:
+        return None
+    try:
+        moment = email.utils.parsedate_to_datetime(text)
+    except (TypeError, ValueError):
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=TZ)
+    return moment.astimezone(TZ).isoformat()
+
+
+def _parse_float(value: object) -> float | None:
+    if value in (None, ""):
+        return None
+    try:
+        number = float(str(value).replace(",", "."))
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number) or number == 0.0:
+        return None
+    return number
+
+
 def _ooe_end(text: str, started: str | None, now: datetime) -> str | None:
     """End time of an ÖO unit.
 
@@ -530,6 +704,8 @@ def parse_wastl_incidents(
         alert_type = cells[index - 1] if index >= 1 else None
         letters, keyword, level = split_keyword(alert_type)
         date_match = _DATE_DE_RE.search(stamp)
+        station = (cells[index - 3] if index >= 3 else None) or None
+        district, district_code = noe_district_from_station(station)
         incident = {
             "id": make_id(
                 source.get("id"),
@@ -540,8 +716,10 @@ def parse_wastl_incidents(
             "date": date_match.group(0) if date_match else None,
             "started": started,
             "age": age,
-            "station": (cells[index - 3] if index >= 3 else None) or None,
+            "station": station,
             "municipality": (cells[index - 2] if index >= 2 else None) or None,
+            "district": district,
+            "district_code": district_code,
             "type": alert_type or None,
             "keyword": keyword,
             "level": level,
@@ -581,6 +759,7 @@ def parse_wastl_units(
             brigade_code, brigade = None, brigade_cell
         letters, keyword, level = split_keyword(alert_type)
         date_match = _DATE_DE_RE.search(stamp)
+        district, district_code = noe_district_from_brigade_code(brigade_code)
         incident = {
             "id": make_id(
                 source.get("id"), _wastl_stamp(stamp), brigade_code or brigade, alert_type
@@ -589,6 +768,8 @@ def parse_wastl_units(
             "started": started,
             "age": age,
             "municipality": brigade,
+            "district": district,
+            "district_code": district_code,
             "brigade": brigade,
             "brigade_code": brigade_code,
             "type": alert_type,
@@ -689,6 +870,253 @@ def parse_ooe(
     return incidents
 
 
+def parse_wastl_districts(
+    xml_text: str,
+    source: dict,
+    now: datetime,
+    scheme: str = "severity",
+    categories: list[str] | None = None,
+) -> list[dict]:
+    """Parse ``GetWastlMain.asp`` XML - live status of every NÖ BAZ / district."""
+    cleaned = xml_text.strip()
+    if not cleaned:
+        return []
+    try:
+        root = ET.fromstring(cleaned)
+    except ET.ParseError:
+        return []
+
+    rows: list[dict] = []
+    for element in root.findall("aBAZID"):
+        baz_id = clean_text(element.findtext("nBAZID") or element.attrib.get("id"))
+        district_code = clean_text(element.findtext("cBezirk")) or None
+        name = clean_text(element.findtext("cFriendlyName"))
+        if not name and not baz_id:
+            continue
+        try:
+            active_ops = int(clean_text(element.findtext("CountEinsatz")) or 0)
+        except ValueError:
+            active_ops = 0
+        try:
+            deployed = int(clean_text(element.findtext("CountFeuerwehr")) or 0)
+        except ValueError:
+            deployed = 0
+        try:
+            stage = int(clean_text(element.findtext("nStufe")) or 0)
+        except ValueError:
+            stage = 0
+        led = clean_text(element.findtext("nBAZStatus")) or None
+        online = "green" in (led or "").lower()
+        district = NOE_DISTRICTS.get(district_code or "") or name
+        severity = "high" if stage >= 2 else ("medium" if stage == 1 else "info")
+        rows.append(
+            {
+                "id": make_id(source.get("id"), baz_id or name),
+                "source": source.get("id"),
+                "source_url": source.get("url"),
+                "kind": source.get("kind"),
+                "window": source.get("window", "live"),
+                "baz_id": baz_id or None,
+                "name": name or district,
+                "district": district,
+                "district_code": district_code,
+                "active_operations": active_ops,
+                "deployed_brigades": deployed,
+                "alert_stage": stage,
+                "alert_stage_label": WASTL_STAGE_LABELS.get(stage, f"Stufe {stage}"),
+                "led": led,
+                "online": online,
+                "status": clean_text(element.findtext("cBAZStatus")) or None,
+                "severity": severity,
+                "color": WASTL_STAGE_COLORS.get(stage, "#dc2626"),
+            }
+        )
+    return rows
+
+
+def parse_ooe_json(
+    text: str,
+    source: dict,
+    now: datetime,
+    scheme: str = "severity",
+    categories: list[str] | None = None,
+) -> list[dict]:
+    """Parse the official OÖ LFV WebExt2 JSON feeds (``cf-einsaetze.ooelfv.at``)."""
+    cleaned = text.strip()
+    if not cleaned:
+        return []
+    try:
+        payload = json.loads(cleaned)
+    except ValueError:
+        return []
+    if not isinstance(payload, dict):
+        return []
+
+    pub_date = _parse_rfc2822(payload.get("pubDate"))
+    raw_items = payload.get("einsaetze")
+    if isinstance(raw_items, dict):
+        entries = list(raw_items.values())
+    elif isinstance(raw_items, list):
+        entries = raw_items
+    else:
+        return []
+
+    incidents: list[dict] = []
+    for wrapper in entries:
+        if not isinstance(wrapper, dict):
+            continue
+        item = wrapper.get("einsatz") if isinstance(wrapper.get("einsatz"), dict) else wrapper
+        if not isinstance(item, dict):
+            continue
+
+        num1 = clean_text(str(item.get("num1") or "")) or None
+        started = _parse_rfc2822(item.get("startzeit"))
+        ended = _parse_rfc2822(item.get("inzeit"))
+        status_text = clean_text(str(item.get("status") or "")).lower()
+        running = status_text == "offen" if status_text else (ended is None)
+
+        bezirk = item.get("bezirk") if isinstance(item.get("bezirk"), dict) else {}
+        district = clean_text(str(bezirk.get("text") or "")) or None
+        einsatzort = clean_text(str(item.get("einsatzort") or ""))
+        district_code = None
+        fallback_town = einsatzort
+        if " - " in einsatzort:
+            prefix, rest = einsatzort.split(" - ", 1)
+            if 1 <= len(prefix.strip()) <= 3:
+                district_code = prefix.strip().upper()
+                fallback_town = rest.strip()
+
+        addr = item.get("adresse") if isinstance(item.get("adresse"), dict) else {}
+        municipality = (
+            clean_text(str(addr.get("emun") or ""))
+            or clean_text(str(addr.get("default") or ""))
+            or fallback_town
+            or None
+        )
+        street = clean_text(str(addr.get("efeanme") or ""))
+        house = clean_text(str(addr.get("estnum") or ""))
+        compl = clean_text(str(addr.get("ecompl") or ""))
+        area = clean_text(str(addr.get("earea") or ""))
+        addr_parts: list[str] = []
+        if street:
+            addr_parts.append(f"{street} {house}".strip())
+        if compl:
+            addr_parts.append(compl)
+        if area and municipality and area.casefold() != municipality.casefold():
+            addr_parts.append(area)
+        address = ", ".join(addr_parts) or None
+
+        wgs84 = item.get("wgs84") if isinstance(item.get("wgs84"), dict) else {}
+        latitude = _parse_float(wgs84.get("lat"))
+        longitude = _parse_float(wgs84.get("lng"))
+
+        mission_art = clean_text(str(item.get("einsatzart") or "")).upper() or None
+        etyp = item.get("einsatztyp") if isinstance(item.get("einsatztyp"), dict) else {}
+        esub = item.get("einsatzsubtyp") if isinstance(item.get("einsatzsubtyp"), dict) else {}
+        type_id = clean_text(str(etyp.get("id") or "")) or None
+        type_text = clean_text(str(etyp.get("text") or "")) or None
+        sub_text = clean_text(str(esub.get("text") or "")) or None
+        alert_type = type_text or sub_text or mission_art
+
+        try:
+            alarm_level = int(clean_text(str(item.get("alarmstufe") or "0")))
+        except ValueError:
+            alarm_level = 0
+
+        letters, keyword, parsed_level = split_keyword(type_id or alert_type)
+        if not keyword:
+            keyword = (type_id.split("-")[0] if type_id else None) or mission_art
+        level = alarm_level if alarm_level > 0 else parsed_level
+
+        combined_text = f"{alert_type or ''} {sub_text or ''} {type_id or ''}"
+        if mission_art == "BRAND":
+            category = CAT_FIRE
+        elif mission_art == "SELBST":
+            category = CAT_EXERCISE if ("übung" in combined_text.lower() or "uebung" in combined_text.lower()) else CAT_SPECIAL
+        elif mission_art in ("TEE", "UNWETTER", "PERSON"):
+            inferred = category_for(None, combined_text)
+            category = CAT_HAZARDOUS if inferred == CAT_HAZARDOUS else CAT_TECHNICAL
+        else:
+            category = category_for(letters, combined_text)
+
+        if category == CAT_EXERCISE:
+            severity = "info"
+        elif alarm_level >= 2:
+            severity = "high"
+        elif alarm_level == 1 or mission_art in ("BRAND", "PERSON"):
+            severity = "medium"
+        else:
+            severity = "low"
+
+        source_color = OOE_ART_SOURCE_COLOR.get(mission_art or "")
+
+        units: list[dict] = []
+        fw_array = item.get("feuerwehrenarray")
+        if isinstance(fw_array, dict):
+            fw_entries = list(fw_array.values())
+        elif isinstance(fw_array, list):
+            fw_entries = fw_array
+        else:
+            fw_entries = []
+        for entry in fw_entries:
+            if not isinstance(entry, dict):
+                continue
+            fw_name = clean_text(str(entry.get("fwname") or ""))
+            fw_nr = clean_text(str(entry.get("fwnr") or "")) or None
+            if fw_name:
+                units.append(
+                    {"name": fw_name, "code": fw_nr, "started": started, "ended": ended}
+                )
+        if not units and isinstance(item.get("feuerwehren"), dict):
+            for fw_nr, entry in item["feuerwehren"].items():
+                fw_name = clean_text(
+                    str(entry.get("feuerwehr") if isinstance(entry, dict) else entry or "")
+                )
+                if fw_name:
+                    units.append(
+                        {"name": fw_name, "code": str(fw_nr), "started": started, "ended": ended}
+                    )
+
+        try:
+            unit_count = int(item.get("cntfeuerwehren") or len(units))
+        except (TypeError, ValueError):
+            unit_count = len(units)
+
+        incident: dict = {
+            "id": make_id(source.get("id"), num1) if num1 else make_id(source.get("id"), municipality, alert_type, started),
+            "mission_number": num1,
+            "date": datetime.fromisoformat(started).strftime("%d.%m.%Y") if started else None,
+            "started": started,
+            "ended": ended,
+            "time": started[11:16] if started else None,
+            "municipality": municipality,
+            "district": district,
+            "district_code": district_code,
+            "address": address,
+            "latitude": latitude,
+            "longitude": longitude,
+            "type": alert_type,
+            "sub_type": sub_text if sub_text and sub_text != alert_type else None,
+            "mission_type": mission_art,
+            "mission_type_id": type_id,
+            "keyword": keyword,
+            "level": level,
+            "alarm_level": alarm_level,
+            "category": category,
+            "severity": severity,
+            "source_color": source_color,
+            "running": running,
+            "unit_count": unit_count,
+            "units": units,
+            "feed_published_at": pub_date,
+        }
+        # strip empty optional keys to stay well within HA's 16 KiB attribute cap
+        incident = {k: v for k, v in incident.items() if v is not None or k in ("started", "ended", "level")}
+        if _finish(incident, source, scheme, categories):
+            incidents.append(incident)
+    return incidents
+
+
 def parse_stmk_csv(
     text: str, source: dict, now: datetime, scheme: str = "severity", categories: list[str] | None = None
 ) -> list[dict]:
@@ -717,12 +1145,15 @@ def parse_stmk_csv(
             unit_count = int(clean_text(raw.get("assigned_units")) or 0)
         except ValueError:
             unit_count = 0
+        district_code = clean_text(raw.get("dgroup")).upper() or None
+        district = STMK_DISTRICTS.get(district_code or "")
         incident = {
             "id": make_id(source.get("id"), date_text, brigade, sub, raw.get("esz")),
             "date": date_text,
             "started": started,
             "municipality": brigade,
-            "district_code": clean_text(raw.get("dgroup")) or None,
+            "district": district,
+            "district_code": district_code,
             "type": alert_type or sub or None,
             "keyword": keyword or (sub.split("-")[0] or None),
             "level": level,
@@ -741,7 +1172,9 @@ def parse_stmk_csv(
 PARSERS = {
     "wastl_incidents": parse_wastl_incidents,
     "wastl_units": parse_wastl_units,
+    "wastl_districts": parse_wastl_districts,
     "ooe": parse_ooe,
+    "ooe_json": parse_ooe_json,
     "stmk_csv": parse_stmk_csv,
 }
 
@@ -805,6 +1238,60 @@ def expand_units(rows: list[dict], source: dict, limit: int | None = None) -> li
     return units[:limit] if limit else units
 
 
+def cross_link_wastl(active_rows: list[dict], unit_rows: list[dict]) -> None:
+    """Enrich NÖ active incident rows with deployed brigades & district info.
+
+    Both ``Land_EinsatzAktuell.asp`` and ``Land_FFimEinsatz.asp`` are downloaded
+    in the same coordinator refresh.  Matching deployed brigades by alert type
+    and date (with district / municipality disambiguation) attaches ``units``,
+    ``unit_count`` and fills missing ``district`` / ``district_code`` when the
+    incident station is the generic ``Alarmzentrale``.
+    """
+    if not active_rows or not unit_rows:
+        return
+    by_type_date: dict[tuple[str, str], list[dict]] = {}
+    for unit in unit_rows:
+        key = (clean_text(unit.get("type")).casefold(), clean_text(unit.get("date")))
+        if key[0]:
+            by_type_date.setdefault(key, []).append(unit)
+
+    for row in active_rows:
+        key = (clean_text(row.get("type")).casefold(), clean_text(row.get("date")))
+        candidates = by_type_date.get(key)
+        if not candidates:
+            continue
+        row_dist = row.get("district_code")
+        row_muni = clean_text(row.get("municipality")).casefold()
+        matched = [
+            u for u in candidates
+            if (row_dist and u.get("district_code") == row_dist)
+            or (row_muni and row_muni in clean_text(u.get("brigade")).casefold())
+        ]
+        if not matched and sum(
+            1 for r in active_rows
+            if (clean_text(r.get("type")).casefold(), clean_text(r.get("date"))) == key
+        ) == 1:
+            matched = candidates
+        if not matched:
+            continue
+        row["units"] = [
+            {
+                "name": u.get("brigade") or u.get("municipality"),
+                "code": u.get("brigade_code"),
+                "started": u.get("started"),
+                "ended": u.get("ended"),
+            }
+            for u in matched
+        ]
+        row["unit_count"] = len(matched)
+        if not row.get("district"):
+            for u in matched:
+                if u.get("district"):
+                    row["district"] = u["district"]
+                    row["district_code"] = u.get("district_code")
+                    break
+
+
 def summarize(rows: list[dict]) -> dict:
     """Aggregate a row list into counters the UI can use directly."""
     counters: dict[str, dict[str, int]] = {
@@ -812,22 +1299,85 @@ def summarize(rows: list[dict]) -> dict:
         "by_district": {},
         "by_keyword": {},
         "by_brigade": {},
+        "by_severity": {},
+        "by_hour": {},
     }
+    max_severity = "none"
+    multi_unit_count = 0
     for row in rows:
         for key, value in (
             ("by_category", row.get("category")),
             ("by_district", row.get("district") or row.get("district_code")),
             ("by_keyword", row.get("keyword")),
+            ("by_severity", row.get("severity")),
         ):
             if value:
                 counters[key][value] = counters[key].get(value, 0) + 1
+        sev = row.get("severity") or "none"
+        if SEVERITY_RANK.get(sev, 0) > SEVERITY_RANK.get(max_severity, 0):
+            max_severity = sev
+        if (row.get("unit_count") or 0) >= 2:
+            multi_unit_count += 1
+        started = row.get("started")
+        if started and len(started) >= 13 and not row.get("date_only"):
+            hour = started[11:13]
+            if hour.isdigit():
+                counters["by_hour"][hour] = counters["by_hour"].get(hour, 0) + 1
         involved = [unit.get("name") for unit in row.get("units") or []] or [row.get("brigade")]
         for name in involved:
             if name:
                 counters["by_brigade"][name] = counters["by_brigade"].get(name, 0) + 1
-    return {
+    result = {
         key: dict(sorted(value.items(), key=lambda item: (-item[1], item[0])))
         for key, value in counters.items()
+        if key != "by_hour"
+    }
+    result["by_hour"] = dict(sorted(counters["by_hour"].items()))
+    result["max_severity"] = max_severity
+    result["high_severity_count"] = counters["by_severity"].get("high", 0)
+    result["multi_unit_count"] = multi_unit_count
+    return result
+
+
+def summarize_districts(rows: list[dict]) -> dict:
+    """Aggregate WASTL per-district rows into operational KPIs."""
+    by_stage: dict[str, int] = {"0": 0, "1": 0, "2": 0, "3": 0}
+    max_stage = 0
+    active_districts = 0
+    total_incidents = 0
+    total_brigades = 0
+    elevated: list[dict] = []
+    offline: list[str] = []
+    for row in rows:
+        stage = int(row.get("alert_stage") or 0)
+        ops = int(row.get("active_operations") or 0)
+        units = int(row.get("deployed_brigades") or 0)
+        max_stage = max(max_stage, stage)
+        stage_key = str(stage)
+        by_stage[stage_key] = by_stage.get(stage_key, 0) + 1
+        total_incidents += ops
+        total_brigades += units
+        if stage > 0 or ops > 0 or units > 0:
+            active_districts += 1
+            elevated.append(row)
+        if row.get("online") is False and row.get("name"):
+            offline.append(row["name"])
+    elevated.sort(
+        key=lambda r: (
+            -(int(r.get("alert_stage") or 0)),
+            -(int(r.get("active_operations") or 0)),
+            -(int(r.get("deployed_brigades") or 0)),
+            r.get("district") or "",
+        )
+    )
+    return {
+        "max_alert_stage": max_stage,
+        "active_districts": active_districts,
+        "total_incidents": total_incidents,
+        "total_brigades": total_brigades,
+        "by_stage": by_stage,
+        "elevated_districts": elevated,
+        "offline_centers": offline,
     }
 
 
@@ -850,7 +1400,21 @@ def parse_source(
 
 
 def sort_rows(rows: list[dict], reverse: bool = True) -> list[dict]:
-    """Newest first - sources are not consistently ordered."""
+    """Newest first - sources are not consistently ordered.
+
+    District status rows (``alert_stage``) are ordered by highest stage, then
+    active operations, deployed brigades and district name.
+    """
+    if rows and "alert_stage" in rows[0]:
+        return sorted(
+            rows,
+            key=lambda row: (
+                -(int(row.get("alert_stage") or 0)),
+                -(int(row.get("active_operations") or 0)),
+                -(int(row.get("deployed_brigades") or 0)),
+                row.get("district") or "",
+            ),
+        )
     return sorted(rows, key=lambda row: (row.get("started") or row.get("date") or ""), reverse=reverse)
 
 

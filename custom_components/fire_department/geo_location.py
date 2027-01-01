@@ -115,9 +115,15 @@ class MissionMarkerManager:
         for key, (source, row) in wanted.items():
             if key in self.entities:
                 continue
-            coords = await self.geocoder.async_lookup(
-                row.get("municipality"), source.get("region")
-            )
+            lat, lon = row.get("latitude"), row.get("longitude")
+            if lat is not None and lon is not None:
+                coords = (float(lat), float(lon))
+                coords_source = "upstream"
+            else:
+                coords = await self.geocoder.async_lookup(
+                    row.get("municipality"), source.get("region")
+                )
+                coords_source = "nominatim"
             if coords is None:
                 _LOGGER.debug(
                     "No coordinates for %r (%s)",
@@ -126,7 +132,7 @@ class MissionMarkerManager:
                 )
                 continue
             entity = FireDepartmentMissionMarker(
-                self.coordinator, self.entry, source, row, coords
+                self.coordinator, self.entry, source, row, coords, coords_source
             )
             self.entities[key] = entity
             new_entities.append(entity)
@@ -170,11 +176,13 @@ class FireDepartmentMissionMarker(FireDepartmentEntity, GeolocationEvent):
         source: dict[str, Any],
         row: dict[str, Any],
         coords: tuple[float, float],
+        coordinates_source: str = "nominatim",
     ) -> None:
         """Initialise the marker from the mission row it represents."""
         super().__init__(coordinator, entry, source)
         self._mission_id = row["id"]
         self._snapshot = row
+        self._coordinates_source = coordinates_source
         self._attr_unique_id = f"{entry.entry_id}_geo_{source['id']}_{row['id']}"
         self._attr_latitude = coords[0]
         self._attr_longitude = coords[1]
@@ -212,13 +220,19 @@ class FireDepartmentMissionMarker(FireDepartmentEntity, GeolocationEvent):
     def extra_state_attributes(self) -> dict[str, Any]:
         """Expose the mission plus the source it came from."""
         mission = self.mission
+        units = [u["name"] for u in (mission.get("units") or []) if u.get("name")]
         attributes: dict[str, Any] = {
             "mission_id": self._mission_id,
+            "mission_number": mission.get("mission_number"),
             "municipality": mission.get("municipality"),
             "district": mission.get("district"),
             "district_code": mission.get("district_code"),
+            "address": mission.get("address"),
             "type": mission.get("type"),
+            "sub_type": mission.get("sub_type"),
             "keyword": mission.get("keyword"),
+            "level": mission.get("level"),
+            "alarm_level": mission.get("alarm_level"),
             "category": mission.get("category"),
             "severity": mission.get("severity"),
             "color": mission.get("color"),
@@ -226,6 +240,8 @@ class FireDepartmentMissionMarker(FireDepartmentEntity, GeolocationEvent):
             "age": mission.get("age"),
             "running": mission.get("running"),
             "unit_count": mission.get("unit_count"),
+            "units": units or None,
+            "coordinates_source": self._coordinates_source,
         }
         attributes.update(self.source_attributes)
         return {key: value for key, value in attributes.items() if value is not None}

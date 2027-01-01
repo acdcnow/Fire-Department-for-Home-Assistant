@@ -47,7 +47,7 @@ DEFAULT_COLOR_SCHEME = "severity"
 COLOR_SCHEMES = ("severity", "category", "source", "source_color", "none")
 
 CONFIG_ENTRY_VERSION = 2
-CONFIG_ENTRY_MINOR_VERSION = 1
+CONFIG_ENTRY_MINOR_VERSION = 2
 
 # --------------------------------------------------------------------------- #
 # sensor kinds
@@ -55,28 +55,44 @@ CONFIG_ENTRY_MINOR_VERSION = 1
 KIND_ACTIVE = "active_operations"
 KIND_UNITS = "deployed_fire_brigade"
 KIND_HISTORY = "completed_missions"
-KINDS = (KIND_ACTIVE, KIND_UNITS, KIND_HISTORY)
+KIND_DISTRICTS = "district_status"
+KINDS = (KIND_ACTIVE, KIND_UNITS, KIND_HISTORY, KIND_DISTRICTS)
 
 KIND_ICONS = {
     KIND_ACTIVE: "mdi:fire-alert",
     KIND_UNITS: "mdi:fire-truck",
     KIND_HISTORY: "mdi:history",
+    KIND_DISTRICTS: "mdi:map-clock",
 }
 
-KIND_WINDOW = {KIND_ACTIVE: "live", KIND_UNITS: "live", KIND_HISTORY: "24h"}
+KIND_WINDOW = {
+    KIND_ACTIVE: "live",
+    KIND_UNITS: "live",
+    KIND_HISTORY: "24h",
+    KIND_DISTRICTS: "live",
+}
 
 # --------------------------------------------------------------------------- #
 # parsers
 # --------------------------------------------------------------------------- #
 PARSER_WASTL_INCIDENTS = "wastl_incidents"
 PARSER_WASTL_UNITS = "wastl_units"
+PARSER_WASTL_DISTRICTS = "wastl_districts"
 PARSER_OOE = "ooe"
+PARSER_OOE_JSON = "ooe_json"
 PARSER_STMK_CSV = "stmk_csv"
 
-PARSERS = (PARSER_WASTL_INCIDENTS, PARSER_WASTL_UNITS, PARSER_OOE, PARSER_STMK_CSV)
+PARSERS = (
+    PARSER_WASTL_INCIDENTS,
+    PARSER_WASTL_UNITS,
+    PARSER_WASTL_DISTRICTS,
+    PARSER_OOE,
+    PARSER_OOE_JSON,
+    PARSER_STMK_CSV,
+)
 
 FILTERS = (None, "ongoing", "closed")
-WINDOWS = ("live", "24h", "month", "custom")
+WINDOWS = ("live", "6h", "24h", "48h", "month", "custom")
 
 # --------------------------------------------------------------------------- #
 # regions
@@ -95,7 +111,9 @@ REGION_VBG = "vorarlberg"
 # sources
 # --------------------------------------------------------------------------- #
 WASTL_BASE = "https://www.feuerwehr-krems.at/codepages/wastl/wastlmain/"
+WASTL_DISTRICTS_URL = "https://www.feuerwehr-krems.at/CodePages/Wastl/GetDaten/GetWastlMain.asp"
 OOE_BASE = "https://einsaetze.ooelfv.at/einsatz/"
+OOE_JSON_BASE = "https://cf-einsaetze.ooelfv.at/webext2/rss/"
 STMK_CSV_URL = "https://einsatzuebersicht.lfv.steiermark.at/lfvasp/einsatzkarte/Public.aspx?view=24"
 
 SOURCES: dict[str, dict] = {
@@ -124,12 +142,20 @@ SOURCES: dict[str, dict] = {
         "kind": KIND_HISTORY,
         "window": "24h",
     },
-    # ---- Upper Austria (ÖO. Landes-Feuerwehrverband mission list) --------- #
+    "noe_districts": {
+        "id": "noe_districts",
+        "region": REGION_NOE,
+        "url": WASTL_DISTRICTS_URL,
+        "parser": PARSER_WASTL_DISTRICTS,
+        "kind": KIND_DISTRICTS,
+        "window": "live",
+    },
+    # ---- Upper Austria (OÖ. Landes-Feuerwehrverband WebExt2 JSON API) ----- #
     "ooe_active": {
         "id": "ooe_active",
         "region": REGION_OOE,
-        "url": f"{OOE_BASE}aktuell",
-        "parser": PARSER_OOE,
+        "url": f"{OOE_JSON_BASE}json_laufend.txt",
+        "parser": PARSER_OOE_JSON,
         "kind": KIND_ACTIVE,
         "window": "live",
         "filter": "ongoing",
@@ -137,8 +163,8 @@ SOURCES: dict[str, dict] = {
     "ooe_units": {
         "id": "ooe_units",
         "region": REGION_OOE,
-        "url": f"{OOE_BASE}aktuell",
-        "parser": PARSER_OOE,
+        "url": f"{OOE_JSON_BASE}json_laufend.txt",
+        "parser": PARSER_OOE_JSON,
         "kind": KIND_UNITS,
         "window": "live",
         "filter": "ongoing",
@@ -147,10 +173,28 @@ SOURCES: dict[str, dict] = {
     "ooe_history": {
         "id": "ooe_history",
         "region": REGION_OOE,
-        "url": f"{OOE_BASE}tag",
-        "parser": PARSER_OOE,
+        "url": f"{OOE_JSON_BASE}json_taeglich.txt",
+        "parser": PARSER_OOE_JSON,
         "kind": KIND_HISTORY,
         "window": "24h",
+        "filter": "closed",
+    },
+    "ooe_history_6h": {
+        "id": "ooe_history_6h",
+        "region": REGION_OOE,
+        "url": f"{OOE_JSON_BASE}json_6stunden.txt",
+        "parser": PARSER_OOE_JSON,
+        "kind": KIND_HISTORY,
+        "window": "6h",
+        "filter": "closed",
+    },
+    "ooe_history_48h": {
+        "id": "ooe_history_48h",
+        "region": REGION_OOE,
+        "url": f"{OOE_JSON_BASE}json_2tage.txt",
+        "parser": PARSER_OOE_JSON,
+        "kind": KIND_HISTORY,
+        "window": "48h",
         "filter": "closed",
     },
     # ---- Styria (semicolon separated mission list of the LFV) ------------- #
@@ -186,7 +230,12 @@ SOURCES: dict[str, dict] = {
 
 #: region -> {kind: source id}
 REGIONS: dict[str, dict[str, str]] = {
-    REGION_NOE: {KIND_ACTIVE: "noe_active", KIND_UNITS: "noe_units", KIND_HISTORY: "noe_history"},
+    REGION_NOE: {
+        KIND_ACTIVE: "noe_active",
+        KIND_UNITS: "noe_units",
+        KIND_HISTORY: "noe_history",
+        KIND_DISTRICTS: "noe_districts",
+    },
     REGION_OOE: {KIND_ACTIVE: "ooe_active", KIND_UNITS: "ooe_units", KIND_HISTORY: "ooe_history"},
     REGION_STMK: {KIND_ACTIVE: "stmk_active", KIND_UNITS: "stmk_units", KIND_HISTORY: "stmk_history"},
     # No verified machine readable mission list yet - see the README for the

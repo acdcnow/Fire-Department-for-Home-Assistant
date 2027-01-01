@@ -27,13 +27,16 @@ from .const import (
     DEFAULT_UPDATE_INTERVAL,
     DOMAIN,
     KIND_ACTIVE,
+    KIND_DISTRICTS,
     KIND_HISTORY,
     KIND_UNITS,
     KIND_WINDOW,
     PARSER_WASTL_INCIDENTS,
     PARSER_WASTL_UNITS,
+    REGION_NOE,
     SOURCES,
     build_sources,
+    region_sources,
 )
 from .coordinator import FireDepartmentCoordinator
 
@@ -91,11 +94,25 @@ async def async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Migrate a version 1 entry (url list) to version 2 (source ids)."""
+    """Migrate a version 1 entry (url list) or 2.1 entry to version 2.2."""
     if entry.version > CONFIG_ENTRY_VERSION:
         _LOGGER.error("Cannot downgrade fire_department entry from %s", entry.version)
         return False
     if entry.version == CONFIG_ENTRY_VERSION:
+        if entry.minor_version < CONFIG_ENTRY_MINOR_VERSION:
+            options = dict(entry.options)
+            sources = dict(options.get(CONF_SOURCES) or {})
+            if (
+                options.get("region") == REGION_NOE
+                or sources.get(KIND_ACTIVE) == "noe_active"
+            ) and KIND_DISTRICTS not in sources:
+                sources[KIND_DISTRICTS] = "noe_districts"
+                options[CONF_SOURCES] = sources
+            hass.config_entries.async_update_entry(
+                entry,
+                options=options,
+                minor_version=CONFIG_ENTRY_MINOR_VERSION,
+            )
         return True
 
     options = dict(entry.options)
@@ -131,8 +148,6 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not sources:
         # no known page survived: fall back to the Lower Austrian defaults so
         # the entry keeps working instead of ending up without any source
-        from .const import REGION_NOE, region_sources
-
         sources = {
             kind: source["id"] for kind, source in region_sources(REGION_NOE).items()
         }

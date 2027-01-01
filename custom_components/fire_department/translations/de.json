@@ -49,7 +49,8 @@
         "data": {
           "active_operations": "Aktuelle Einsätze",
           "deployed_fire_brigade": "Eingesetzte Feuerwehren",
-          "completed_missions": "Beendete Einsätze"
+          "completed_missions": "Beendete Einsätze",
+          "district_status": "Bezirks-Alarmstatus"
         }
       },
       "add_page": {
@@ -118,9 +119,12 @@
         "noe_active": "Niederösterreich \u2013 aktuelle Einsätze (WASTL)",
         "noe_units": "Niederösterreich \u2013 eingesetzte Feuerwehren (WASTL)",
         "noe_history": "Niederösterreich \u2013 Einsatzhistorie (WASTL)",
-        "ooe_active": "Oberösterreich \u2013 aktuelle Einsätze (LFV \u00d6)",
-        "ooe_units": "Oberösterreich \u2013 eingesetzte Feuerwehren (LFV \u00d6)",
-        "ooe_history": "Oberösterreich \u2013 letzte 24 Stunden (LFV \u00d6)",
+        "noe_districts": "Niederösterreich \u2013 Bezirks-Warnstufen (WASTL XML)",
+        "ooe_active": "Oberösterreich \u2013 aktuelle Einsätze (LFV OÖ JSON)",
+        "ooe_units": "Oberösterreich \u2013 eingesetzte Feuerwehren (LFV OÖ JSON)",
+        "ooe_history": "Oberösterreich \u2013 laufender Tag (LFV OÖ JSON)",
+        "ooe_history_6h": "Oberösterreich \u2013 letzte 6 Stunden (LFV OÖ JSON)",
+        "ooe_history_48h": "Oberösterreich \u2013 letzte 48 Stunden (LFV OÖ JSON)",
         "stmk_active": "Steiermark \u2013 laufende Einsätze (LFV)",
         "stmk_units": "Steiermark \u2013 eingesetzte Feuerwehren (LFV)",
         "stmk_history": "Steiermark \u2013 beendete Einsätze, 24 h (LFV)"
@@ -130,7 +134,9 @@
       "options": {
         "wastl_incidents": "WASTL-Einsatztabelle ([Symbol] Leitstelle | Gemeinde | Einsatzart | Zeit)",
         "wastl_units": "WASTL-Feuerwehrtabelle (Nummer + Gemeinde | Einsatzart | Zeit)",
-        "ooe": "Oberösterreichische Einsatzliste",
+        "wastl_districts": "WASTL-Bezirksstatus XML (GetWastlMain.asp)",
+        "ooe": "Oberösterreichische Einsatzliste (HTML)",
+        "ooe_json": "Oberösterreich WebExt2 JSON-Feed (WGS84 + Alarmstufe)",
         "stmk_csv": "Steiermark CSV (semikolongetrennt)"
       }
     },
@@ -138,13 +144,16 @@
       "options": {
         "active_operations": "Aktuelle Einsätze",
         "deployed_fire_brigade": "Eingesetzte Feuerwehren",
-        "completed_missions": "Beendete Einsätze"
+        "completed_missions": "Beendete Einsätze",
+        "district_status": "Bezirks-Alarmstatus"
       }
     },
     "window": {
       "options": {
         "live": "Live",
+        "6h": "Letzte 6 Stunden",
         "24h": "Letzte 24 Stunden",
+        "48h": "Letzte 48 Stunden",
         "month": "Monat",
         "custom": "Unbekannt"
       }
@@ -161,10 +170,12 @@
     "sensor": {
       "active_operations": { "name": "Aktuelle Einsätze" },
       "deployed_fire_brigade": { "name": "Eingesetzte Feuerwehren" },
-      "completed_missions": { "name": "Beendete Einsätze" }
+      "completed_missions": { "name": "Beendete Einsätze" },
+      "district_status": { "name": "Bezirks-Alarmstatus" }
     },
     "binary_sensor": {
-      "active_operations": { "name": "Einsätze laufen" }
+      "active_operations": { "name": "Einsätze laufen" },
+      "high_severity_operations": { "name": "Einsätze hoher Dringlichkeit" }
     }
   }
 }

@@ -107,9 +107,15 @@ class FireDepartmentCoordinator(DataUpdateCoordinator[dict[str, list[dict[str, A
                 "No source could be read. " + (self.last_error or "Check the configured URLs.")
             )
 
+        self._cross_link(data)
         self.fetched_at = dt_util.utcnow()
         self._notify_bus(data)
         return data
+
+    def _cross_link(self, data: dict[str, list[dict[str, Any]]]) -> None:
+        """Enrich Lower Austria active rows with matched deployed brigades."""
+        if "noe_active" in data and "noe_units" in data:
+            provider.cross_link_wastl(data["noe_active"], data["noe_units"])
 
     async def _download(self, session, url: str) -> str:
         """Download one page and decode it."""

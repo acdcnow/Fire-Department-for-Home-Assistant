@@ -3,6 +3,39 @@
 All notable changes to this project are documented in this file.
 Tags in this repository have no `v` prefix.
 
+## 3.1.0 - 2027-01-01
+
+### Added
+
+* **Upper Austria WebExt2 JSON API (`ooe_json`)**: Upper Austria now reads the official
+  LFV OÖ JSON feeds (`cf-einsaetze.ooelfv.at/webext2/rss/json_laufend.txt`,
+  `json_taeglich.txt`, plus optional `6h` and `48h` sources). Every mission now carries
+  exact **WGS84 coordinates**, official **mission number (`num1`)**, dispatch **alarm
+  level (`alarmstufe`)**, structured `mission_type` / `sub_type`, `address`, official
+  brigade IDs (`fwnr`), and second-accurate timestamps.
+* **Lower Austria WASTL District Status (`noe_districts` / `wastl_districts`)**: New
+  `district_status` sensor powered by WASTL's public `GetWastlMain.asp` XML feed,
+  reporting live alert stages (`nStufe` 0–3), per-district active missions and deployed
+  brigades, and BAZ control-center online status across all 24 Lower Austrian zones.
+* **Lower Austria automatic district resolution & cross-linking**: Decodes NÖ district
+  names/codes from `brigade_code` prefixes and `station` labels, and cross-links active
+  missions with deployed brigades in the coordinator (`units`, `unit_count`, `district`).
+* **Styria full district names**: Resolves Styrian `dgroup` codes (`LB`, `JU`, `WZ`,
+  `LI`, `GU`, ...) to full district names.
+* **Direct upstream coordinates on map markers**: `geo_location` markers use upstream
+  WGS84 coordinates directly when present (`coordinates_source: upstream`) without
+  calling Nominatim, and expose `mission_number`, `alarm_level`, `address`, `sub_type`
+  and `units`.
+* **High-severity binary sensor**: `binary_sensor.<name>_high_severity_operations`
+  turns `on` whenever a running mission has `severity == "high"` or alarm level ≥ 2.
+* **Richer operational aggregates**: Sensors now expose `by_severity`, `by_hour`,
+  `max_severity`, `high_severity_count`, `multi_unit_count`, `nearest_incident`
+  (distance in km + compass bearing), `median_duration_minutes`, `max_duration_minutes`
+  and `total_unit_deployments`.
+* **Command Center Dashboard** (`dashboard files/command_center/`): Commercial-grade
+  Home Assistant Sections dashboard with **Standard / Mid / Expert** view modes
+  selectable via a top-of-page badge bar.
+
 ## 3.0.2 - 2026-10-14
 
 ### Fixed
