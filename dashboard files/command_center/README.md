@@ -66,7 +66,7 @@ Every KPI tile and live status badge is clickable in **all** view modes (`Standa
 | Card | Purpose |
 | :--- | :--- |
 | `mushroom` (v4+) | Top-of-page mode & telemetry badges (`mushroom-template-badge`) + KPI tiles (`mushroom-template-card`) |
-| `Bubble-Card` (v3+) | Frosted-glass modal detail pop-ups on KPI tiles & badges (`card_type: pop-up`) |
+| `Bubble-Card` (v3.2+) | Frosted-glass modal detail pop-ups on KPI tiles & badges (standalone pop-ups: `card_type: pop-up` with nested `cards:`, no `vertical-stack` wrapper) |
 | `flex-table-card` | Searchable, sortable mission, brigade, and history tables |
 | `auto-entities` | Dynamic sensor discovery via `source_kind` (zero hardcoded entity IDs) |
 | `card-mod` *(optional)* | Commercial EOC borders, hover elevation, top severity accent stripes, and subtle gradients |

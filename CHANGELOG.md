@@ -35,6 +35,13 @@ Tags in this repository have no `v` prefix.
 * **Command Center Dashboard** (`dashboard files/command_center/`): Commercial-grade
   Home Assistant Sections dashboard with **Standard / Mid / Expert** view modes
   selectable via a top-of-page badge bar.
+* **Interactive detail pop-ups (Bubble Card)**: Every KPI tile and live status badge opens
+  a frosted-glass detail pop-up (`#fd-active`, `#fd-brigades`, `#fd-history`,
+  `#fd-nearest`, `#fd-districts`) with the full searchable tables, the proximity map and
+  the embedded WASTL overview map. They use the Bubble Card **v3.2+ standalone format**
+  (`cards` nested in the pop-up, no `vertical-stack` wrapper) with explicit
+  `grid_options.rows` on the map and iframe cards so they keep their height in the pop-up
+  grid.
 
 ## 3.0.2 - 2026-10-14
 

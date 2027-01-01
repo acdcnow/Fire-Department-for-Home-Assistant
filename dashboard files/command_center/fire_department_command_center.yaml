@@ -564,18 +564,17 @@ views:
   - type: grid
     column_span: 1
     cards:
-    - type: vertical-stack
+    - type: custom:bubble-card
+      card_type: pop-up
+      hash: '#fd-active'
+      name: Laufende Einsätze · Detailansicht
+      icon: mdi:fire-alert
+      width_desktop: 920px
+      bg_blur: '10'
+      shadow_opacity: '40'
+      margin_top_desktop: 48px
+      styles: ".bubble-pop-up {\n  --bubble-pop-up-main-background-color: var(--card-background-color);\n}\n"
       cards:
-      - type: custom:bubble-card
-        card_type: pop-up
-        hash: '#fd-active'
-        name: Laufende Einsätze · Detailansicht
-        icon: mdi:fire-alert
-        width_desktop: 920px
-        bg_blur: '10'
-        shadow_opacity: '40'
-        margin_top_desktop: 48px
-        styles: ".bubble-pop-up {\n  --bubble-pop-up-main-background-color: var(--card-background-color);\n}\n"
       - type: markdown
         content: '{% set ns = namespace(active=0, high=0, med=0, low=0, oldest=None) %}{% for s in states.sensor | selectattr(''attributes.source_kind'', ''defined'') | selectattr(''attributes.source_kind'', ''eq'', ''active_operations'') | list %}{% if s.state not in [''unknown'', ''unavailable''] %}{% set ns.active = ns.active + (s.state | int(0)) %}{% endif %}{% for inc in state_attr(s.entity_id, ''incidents'') or [] %}{% if inc.severity == ''high'' %}{% set ns.high = ns.high + 1 %}{% elif inc.severity == ''medium'' %}{% set ns.med = ns.med + 1 %}{% else %}{% set ns.low = ns.low + 1 %}{% endif %}{% endfor %}{% set r = state_attr(s.entity_id, ''longest_running'') %}{% if r and ns.oldest is none %}{% set ns.oldest = r %}{% endif %}{% endfor %}<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;font-size:.88em"><div style="display:flex;gap:6px;flex-wrap:wrap"><span style="padding:3px 10px;border-radius:999px;background:rgba(220,38,38,0.16);color:#dc2626;font-weight:700">Aktiv:
           {{ ns.active }}</span><span style="padding:3px 10px;border-radius:999px;background:rgba(220,38,38,0.12);font-weight:600">Hoch: {{ ns.high }}</span><span style="padding:3px 10px;border-radius:999px;background:rgba(245,158,11,0.14);font-weight:600">Mittel: {{ ns.med }}</span><span style="padding:3px 10px;border-radius:999px;background:rgba(37,99,235,0.14);font-weight:600">Gering/Info: {{ ns.low }}</span></div>{% if ns.oldest %}<div style="opacity:.78">Längster Einsatz: <b>{{ ns.oldest.municipality }}</b> ({{ ns.oldest.age or ns.oldest.time }})</div>{% endif %}</div>'
@@ -583,36 +582,34 @@ views:
   - type: grid
     column_span: 1
     cards:
-    - type: vertical-stack
+    - type: custom:bubble-card
+      card_type: pop-up
+      hash: '#fd-brigades'
+      name: Feuerwehren im Einsatz · Kräfteübersicht
+      icon: mdi:fire-truck
+      width_desktop: 860px
+      bg_blur: '10'
+      shadow_opacity: '40'
+      margin_top_desktop: 48px
+      styles: ".bubble-pop-up {\n  --bubble-pop-up-main-background-color: var(--card-background-color);\n}\n"
       cards:
-      - type: custom:bubble-card
-        card_type: pop-up
-        hash: '#fd-brigades'
-        name: Feuerwehren im Einsatz · Kräfteübersicht
-        icon: mdi:fire-truck
-        width_desktop: 860px
-        bg_blur: '10'
-        shadow_opacity: '40'
-        margin_top_desktop: 48px
-        styles: ".bubble-pop-up {\n  --bubble-pop-up-main-background-color: var(--card-background-color);\n}\n"
       - type: markdown
         content: '{% set units = states.sensor | selectattr(''attributes.source_kind'', ''defined'') | selectattr(''attributes.source_kind'', ''eq'', ''deployed_fire_brigade'') | rejectattr(''state'', ''in'', [''unknown'', ''unavailable'']) | map(attribute=''state'') | map(''int'') | sum %}{% set active = states.sensor | selectattr(''attributes.source_kind'', ''defined'') | selectattr(''attributes.source_kind'', ''eq'', ''active_operations'') | rejectattr(''state'', ''in'', [''unknown'', ''unavailable'']) | map(attribute=''state'') | map(''int'') | sum %}<div style="display:flex;flex-wrap:wrap;gap:8px;font-size:.88em"><span style="padding:3px 10px;border-radius:999px;background:rgba(245,158,11,0.16);color:#d97706;font-weight:700">Eingesetzte Feuerwehren: {{ units }}</span><span style="padding:3px 10px;border-radius:999px;background:rgba(148,163,184,0.16);font-weight:600">Laufende Einsätze: {{ active }}</span></div>'
       - *id004
   - type: grid
     column_span: 1
     cards:
-    - type: vertical-stack
+    - type: custom:bubble-card
+      card_type: pop-up
+      hash: '#fd-history'
+      name: Abgeschlossene Einsätze (24 h) · Protokoll
+      icon: mdi:clipboard-check-outline
+      width_desktop: 940px
+      bg_blur: '10'
+      shadow_opacity: '40'
+      margin_top_desktop: 48px
+      styles: ".bubble-pop-up {\n  --bubble-pop-up-main-background-color: var(--card-background-color);\n}\n"
       cards:
-      - type: custom:bubble-card
-        card_type: pop-up
-        hash: '#fd-history'
-        name: Abgeschlossene Einsätze (24 h) · Protokoll
-        icon: mdi:clipboard-check-outline
-        width_desktop: 940px
-        bg_blur: '10'
-        shadow_opacity: '40'
-        margin_top_desktop: 48px
-        styles: ".bubble-pop-up {\n  --bubble-pop-up-main-background-color: var(--card-background-color);\n}\n"
       - type: markdown
         content: '{% set hs = states.sensor | selectattr(''attributes.source_kind'', ''defined'') | selectattr(''attributes.source_kind'', ''eq'', ''completed_missions'') | list %}{% set tot = hs | rejectattr(''state'', ''in'', [''unknown'', ''unavailable'']) | map(attribute=''state'') | map(''int'') | sum %}{% set durs = hs | map(attribute=''attributes.average_duration'') | select(''string'') | list %}{% set maxd = hs | map(attribute=''attributes.max_duration_minutes'') | select(''number'') | list %}{% set trunc = hs | selectattr(''attributes.truncated'', ''eq'', true) | list %}<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;font-size:.86em"><div style="display:flex;gap:6px;flex-wrap:wrap"><span style="padding:3px 10px;border-radius:999px;background:rgba(37,99,235,0.16);color:#2563eb;font-weight:700">Gesamt (24 h): {{ tot }}</span>{% if durs %}<span style="padding:3px 10px;border-radius:999px;background:rgba(148,163,184,0.16);font-weight:600">Ø
           Dauer: {{ durs | first }}</span>{% endif %}{% if maxd %}<span style="padding:3px 10px;border-radius:999px;background:rgba(148,163,184,0.16);font-weight:600">Max: {{ maxd | max }} min</span>{% endif %}</div>{% if trunc %}<div style="opacity:.75">Hinweis: Tabelle zeigt die neuesten {{ state_attr(trunc[0].entity_id, ''max_items'') }} Einträge (Attributlimit).</div>{% endif %}</div>'
@@ -620,18 +617,17 @@ views:
   - type: grid
     column_span: 1
     cards:
-    - type: vertical-stack
+    - type: custom:bubble-card
+      card_type: pop-up
+      hash: '#fd-nearest'
+      name: Einsatz-Radar · Distanz & Karte
+      icon: mdi:map-marker-radius
+      width_desktop: 860px
+      bg_blur: '10'
+      shadow_opacity: '40'
+      margin_top_desktop: 48px
+      styles: ".bubble-pop-up {\n  --bubble-pop-up-main-background-color: var(--card-background-color);\n}\n"
       cards:
-      - type: custom:bubble-card
-        card_type: pop-up
-        hash: '#fd-nearest'
-        name: Einsatz-Radar · Distanz & Karte
-        icon: mdi:map-marker-radius
-        width_desktop: 860px
-        bg_blur: '10'
-        shadow_opacity: '40'
-        margin_top_desktop: 48px
-        styles: ".bubble-pop-up {\n  --bubble-pop-up-main-background-color: var(--card-background-color);\n}\n"
       - type: map
         aspect_ratio: 52%
         default_zoom: 9
@@ -642,6 +638,9 @@ views:
         geo_location_sources:
         - source: fire_department
           label_mode: name
+        grid_options:
+          columns: 12
+          rows: 7
       - type: markdown
         title: Sortiert nach Entfernung
         content: '{% set markers = states.geo_location | selectattr(''attributes.source'', ''defined'') | selectattr(''attributes.source'', ''eq'', ''fire_department'') | rejectattr(''state'', ''in'', [''unknown'', ''unavailable'']) | list %}
@@ -652,18 +651,17 @@ views:
   - type: grid
     column_span: 1
     cards:
-    - type: vertical-stack
+    - type: custom:bubble-card
+      card_type: pop-up
+      hash: '#fd-districts'
+      name: WASTL Bezirks-Warnstufen & Lagekarte (NÖ)
+      icon: mdi:map-clock
+      width_desktop: 920px
+      bg_blur: '10'
+      shadow_opacity: '40'
+      margin_top_desktop: 48px
+      styles: ".bubble-pop-up {\n  --bubble-pop-up-main-background-color: var(--card-background-color);\n}\n"
       cards:
-      - type: custom:bubble-card
-        card_type: pop-up
-        hash: '#fd-districts'
-        name: WASTL Bezirks-Warnstufen & Lagekarte (NÖ)
-        icon: mdi:map-clock
-        width_desktop: 920px
-        bg_blur: '10'
-        shadow_opacity: '40'
-        margin_top_desktop: 48px
-        styles: ".bubble-pop-up {\n  --bubble-pop-up-main-background-color: var(--card-background-color);\n}\n"
       - type: markdown
         content: '{% set ds = states.sensor | selectattr(''attributes.source_kind'', ''defined'') | selectattr(''attributes.source_kind'', ''eq'', ''district_status'') | list %}
 
@@ -674,3 +672,6 @@ views:
         title: Offizielle WASTL Übersichtskarte
         url: https://www.feuerwehr-krems.at/CodePages/Wastl/wastlmain/ShowOverview.asp
         aspect_ratio: 72%
+        grid_options:
+          columns: 12
+          rows: 10
