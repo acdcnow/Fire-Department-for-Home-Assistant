@@ -1,4 +1,4 @@
-# Feuerwehr Österreich · EOC Command Center Dashboard
+ clo# Feuerwehr Österreich · EOC Command Center Dashboard
 
 A commercial-grade, single-page operations console for **Fire Department Austria 3.x** built on Home Assistant's modern **Sections** layout, featuring **Standard / Mid / Expert** view modes selectable directly via a **badge button bar at the top of the page**.
 
@@ -31,7 +31,6 @@ Or add to `configuration.yaml`:
 input_select:
   fire_department_view_mode:
     name: Fire Department View Mode
-    icon: mdi:fire-station
     options:
       - Standard
       - Mid
@@ -44,21 +43,33 @@ input_select:
 ### 2. Import the Dashboard
 
 1. **Settings → Dashboards → + Add dashboard → New dashboard from scratch** (e.g., title `Feuerwehr Leitstelle`, icon `mdi:fire-station`).
-2. Open the dashboard → **Edit dashboard (pencil)** → **⋮ → Raw configuration editor**.
 3. Paste the full contents of [`fire_department_command_center.yaml`](fire_department_command_center.yaml) and click **Save**.
+
+---
+
+## Interactive KPI & Badge Detail Pop-ups (Bubble Card)
+
+Every KPI tile and live status badge is clickable in **all** view modes (`Standard`, `Mid`, and `Expert`) and opens a frosted-glass **Bubble Card** detail popup (`custom:bubble-card`):
+
+| Tap Target | Hash | Popup Content |
+| :--- | :--- | :--- |
+| **Laufende Einsätze** KPI / **Lage** badge | `#fd-active` | Severity strip + longest-running indicator + full searchable Running Missions table |
+| **Feuerwehren im Einsatz** KPI / **Kräfte** badge | `#fd-brigades` | Active deployment totals + full searchable Deployed Brigades table (with `#brigade_code` & district) |
+| **Abgeschlossen (24 h)** KPI | `#fd-history` | 24 h stats (`Ø` & `Max` duration, truncation hint) + full searchable 24 h Mission History Ledger |
+| **Nächster Einsatz** KPI / **Distanz** badge | `#fd-nearest` | Auto-fit live map + proximity table sorted closest-first with `GPS` badge and 1-click OSM & Google Maps links |
+| **Warnstufe** badge | `#fd-districts` | WASTL 24-District live alert matrix + embedded official WASTL overview map |
 
 ---
 
 ## Required HACS Frontend Cards
 
-Same 4 cards already used by the `pro` dashboard (no extra dependencies):
-
 | Card | Purpose |
 | :--- | :--- |
 | `mushroom` (v4+) | Top-of-page mode & telemetry badges (`mushroom-template-badge`) + KPI tiles (`mushroom-template-card`) |
+| `Bubble-Card` (v3+) | Frosted-glass modal detail pop-ups on KPI tiles & badges (`card_type: pop-up`) |
 | `flex-table-card` | Searchable, sortable mission, brigade, and history tables |
 | `auto-entities` | Dynamic sensor discovery via `source_kind` (zero hardcoded entity IDs) |
-| `card-mod` *(optional)* | Commercial EOC borders, top severity accent stripes, and subtle gradients |
+| `card-mod` *(optional)* | Commercial EOC borders, hover elevation, top severity accent stripes, and subtle gradients |
 
 ---
 
