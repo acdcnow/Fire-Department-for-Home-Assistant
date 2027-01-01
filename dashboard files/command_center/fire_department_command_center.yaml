@@ -38,7 +38,7 @@ title: Feuerwehr Einsatzleitstelle
 views:
   - title: Command Center
     path: command-center
-    icon: mdi:shield-flame
+    icon: mdi:fire-station
     type: sections
     max_columns: 4
     dense_section_placement: true

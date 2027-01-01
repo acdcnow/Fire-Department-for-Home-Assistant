@@ -31,7 +31,7 @@ Or add to `configuration.yaml`:
 input_select:
   fire_department_view_mode:
     name: Fire Department View Mode
-    icon: mdi:shield-flame
+    icon: mdi:fire-station
     options:
       - Standard
       - Mid
@@ -43,7 +43,7 @@ input_select:
 
 ### 2. Import the Dashboard
 
-1. **Settings → Dashboards → + Add dashboard → New dashboard from scratch** (e.g., title `Feuerwehr Leitstelle`, icon `mdi:shield-flame`).
+1. **Settings → Dashboards → + Add dashboard → New dashboard from scratch** (e.g., title `Feuerwehr Leitstelle`, icon `mdi:fire-station`).
 2. Open the dashboard → **Edit dashboard (pencil)** → **⋮ → Raw configuration editor**.
 3. Paste the full contents of [`fire_department_command_center.yaml`](fire_department_command_center.yaml) and click **Save**.
 
